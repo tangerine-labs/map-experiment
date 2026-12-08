@@ -1,0 +1,12 @@
+{
+  "layer": "buildings",
+  "minzoom": 11,
+  "maxzoom": 14,
+  "bounds": [
+    12.4536,
+    55.61623,
+    12.64946,
+    55.73205
+  ],
+  "buildings": 114220
+}

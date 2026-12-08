@@ -1,0 +1,83 @@
+html,
+body,
+#map {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1f2328;
+}
+
+.panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 250px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 8px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+.panel h1 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.panel p {
+  margin: 0 0 10px;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.legend {
+  margin-top: 10px;
+}
+
+.ramp {
+  height: 10px;
+  border-radius: 3px;
+  /* Stops match HEIGHT_RAMP in main.js: 0, 10, 20, 40 and 80 m, evenly spaced. */
+  background: linear-gradient(to right, #ece7da, #f2c879, #e8894a, #c2453d, #6a1f4e);
+}
+
+.ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #57606a;
+}
+
+.building-popup h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.building-popup table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.building-popup td {
+  padding: 1px 0;
+}
+
+.building-popup td:first-child {
+  padding-right: 14px;
+  color: #57606a;
+}
+
+.building-popup td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

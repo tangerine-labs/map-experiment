@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Copenhagen 3D · lidar building heights</title>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <aside class="panel">
+      <h1>Copenhagen in 3D</h1>
+      <p>Building heights measured by lidar, from Danmarks Højdemodel. Click a building for its numbers.</p>
+      <label class="toggle">
+        <input type="checkbox" id="colour-by-height" />
+        Colour by height
+      </label>
+      <div class="legend" id="legend" hidden>
+        <div class="ramp"></div>
+        <div class="ticks"><span>0 m</span><span>10</span><span>20</span><span>40</span><span>80+</span></div>
+      </div>
+    </aside>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
