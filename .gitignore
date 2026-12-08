@@ -1,4 +1,8 @@
 node_modules/
 dist/
 data/raw/
+data/derived/
+__pycache__/
+.env
+.env.*
 .DS_Store

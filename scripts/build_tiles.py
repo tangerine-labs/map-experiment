@@ -1,13 +1,12 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["shapely>=2.0", "pyproj>=3.6", "mapbox-vector-tile>=2.1", "numpy"]
+# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "mapbox-vector-tile>=2.1", "numpy", "pandas", "pyarrow"]
 # ///
-"""Build vector tiles of Copenhagen buildings with lidar-derived heights.
+"""Build vector tiles of the buildings for the viewer.
 
-Input (downloaded to data/raw on first run):
-  Copenhagen Building LiDAR Metrics, https://github.com/greyscalar/copenhagen-building-lidar-metrics
-  - copenhagen.zip -> copenhagen.gpkg  INSPIRE building footprints, EPSG:25832
-  - building_metrics_copenhagen.csv    per-building heights from the DHM point cloud
+Input:
+  data/derived/buildings.parquet  footprints with lidar heights and register data
+                                  (scripts/build_buildings.py)
 
 Output:
   public/tiles/buildings/{z}/{x}/{y}.pbf  uncompressed Mapbox Vector Tiles, layer "buildings"
@@ -16,26 +15,19 @@ Output:
 Run with:  uv run scripts/build_tiles.py
 """
 
-import csv
 import json
 import math
 import shutil
-import sqlite3
-import struct
-import urllib.request
-import zipfile
-from pathlib import Path
 
+import geopandas as gpd
 import mapbox_vector_tile
 import numpy as np
+import pandas as pd
 import shapely
-from pyproj import Transformer
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "data" / "raw"
+from common import DERIVED, ROOT
+
 OUT = ROOT / "public" / "tiles" / "buildings"
-SOURCE = "https://raw.githubusercontent.com/greyscalar/copenhagen-building-lidar-metrics/main/"
-FILES = ["building_metrics_copenhagen.csv", "copenhagen.zip"]
 
 LAYER = "buildings"
 EXTENT = 4096
@@ -46,60 +38,29 @@ MIN_AREA = {11: 400, 12: 120, 13: 30, 14: 0}
 WORLD = 20037508.342789244  # half the Web Mercator world width, in metres
 
 
-def fetch_inputs() -> None:
-    RAW.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        target = RAW / name
-        if not target.exists():
-            print(f"downloading {name}")
-            urllib.request.urlretrieve(SOURCE + name, target)
-    if not (RAW / "copenhagen.gpkg").exists():
-        with zipfile.ZipFile(RAW / "copenhagen.zip") as archive:
-            archive.extract("copenhagen.gpkg", RAW)
-
-
-def gpkg_to_wkb(blob: bytes) -> bytes:
-    """Strip the GeoPackage binary header, leaving standard WKB."""
-    envelope = (blob[3] >> 1) & 7
-    return blob[8 + {0: 0, 1: 32, 2: 48, 3: 48, 4: 64}[envelope]:]
-
-
 def load_buildings():
-    with open(RAW / "building_metrics_copenhagen.csv", newline="") as handle:
-        metrics = {int(row["id"]): row for row in csv.DictReader(handle)}
-
-    db = sqlite3.connect(f"file:{RAW / 'copenhagen.gpkg'}?mode=ro", uri=True)
-    ids, blobs = [], []
-    for building_id, blob in db.execute("select id, geom from building"):
-        if building_id in metrics:
-            ids.append(building_id)
-            blobs.append(gpkg_to_wkb(blob))
-    geoms = shapely.from_wkb(blobs)
-
-    to_mercator = Transformer.from_crs(25832, 3857, always_xy=True)
-    to_lonlat = Transformer.from_crs(25832, 4326, always_xy=True)
-
-    def project(transformer):
-        return lambda xy: np.column_stack(transformer.transform(xy[:, 0], xy[:, 1]))
-
-    lon_lat_bounds = shapely.total_bounds(shapely.transform(geoms, project(to_lonlat)))
-    geoms = shapely.make_valid(shapely.transform(geoms, project(to_mercator)))
+    buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
+    lon_lat_bounds = [round(float(v), 5) for v in buildings.to_crs(4326).total_bounds]
+    geoms = shapely.make_valid(buildings.to_crs(3857).geometry.values)
 
     props = []
-    for building_id in ids:
-        row = metrics[building_id]
-        props.append(
-            {
-                "id": building_id,
-                "h": round(float(row["decision_height"]), 1),
-                "hmax": round(float(row["max_height"]), 1),
-                "h50": round(float(row["p50_height"]), 1),
-                "slope": round(float(row["roof_slope_deg"])),
-                "area": round(float(row["area_m2"])),
-                "pts": int(row["n_points"]),
-            }
-        )
-    return geoms, props, [round(float(v), 5) for v in lon_lat_bounds]
+    for i, row in enumerate(buildings.itertuples(index=False)):
+        # Absent values are left out of the tile; the viewer treats them as unknown.
+        p = {"id": i, "osm": row.osm_id, "h": float(row.h), "area": int(row.area)}
+        if row.hsrc == "estimate":
+            p["est"] = 1
+        else:
+            p["h50"], p["hmax"] = float(row.h50), float(row.hmax)
+        for key in ("year", "use", "floors"):
+            value = getattr(row, key)
+            if pd.notna(value):
+                p[key] = int(value)
+        for key in ("name", "architect"):
+            value = getattr(row, key)
+            if isinstance(value, str):
+                p[key] = value
+        props.append(p)
+    return geoms, props, lon_lat_bounds
 
 
 def tile_bounds(z: int, x: int, y: int):
@@ -119,7 +80,6 @@ def tile_range(bounds, z: int):
 
 
 def build() -> None:
-    fetch_inputs()
     geoms, props, lon_lat_bounds = load_buildings()
     areas = np.array([p["area"] for p in props])
     total = shapely.total_bounds(geoms)

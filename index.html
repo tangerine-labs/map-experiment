@@ -11,14 +11,17 @@
 
     <aside class="panel">
       <h1>Copenhagen in 3D</h1>
-      <p>Building heights measured by lidar, from Danmarks Højdemodel. Click a building for its numbers.</p>
-      <label class="toggle">
-        <input type="checkbox" id="colour-by-height" />
-        Colour by height
-      </label>
+      <p>Building heights measured from the national lidar survey, with construction years from the building register. Click a building for its details.</p>
+      <fieldset class="modes">
+        <legend>Colour by</legend>
+        <label><input type="radio" name="mode" value="plain" checked /> None</label>
+        <label><input type="radio" name="mode" value="height" /> Height</label>
+        <label><input type="radio" name="mode" value="year" /> Year built</label>
+      </fieldset>
       <div class="legend" id="legend" hidden>
-        <div class="ramp"></div>
-        <div class="ticks"><span>0 m</span><span>10</span><span>20</span><span>40</span><span>80+</span></div>
+        <div class="ramp" id="ramp"></div>
+        <div class="ticks" id="ticks"></div>
+        <div class="unknown" id="unknown"><span class="swatch"></span> Year not recorded</div>
       </div>
     </aside>
 

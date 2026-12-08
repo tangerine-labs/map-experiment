@@ -32,11 +32,30 @@ body {
   font-size: 13px;
 }
 
-.toggle {
+.modes {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.modes legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #57606a;
+}
+
+.modes label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   cursor: pointer;
+}
+
+.modes input {
+  margin: 0;
 }
 
 .legend {
@@ -46,8 +65,6 @@ body {
 .ramp {
   height: 10px;
   border-radius: 3px;
-  /* Stops match HEIGHT_RAMP in main.js: 0, 10, 20, 40 and 80 m, evenly spaced. */
-  background: linear-gradient(to right, #ece7da, #f2c879, #e8894a, #c2453d, #6a1f4e);
 }
 
 .ticks {
@@ -56,6 +73,22 @@ body {
   margin-top: 3px;
   font-size: 11px;
   color: #57606a;
+}
+
+.unknown {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #57606a;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #c4c4c4;
 }
 
 .building-popup h2 {
@@ -80,4 +113,16 @@ body {
 .building-popup td:last-child {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.building-popup .note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #57606a;
+}
+
+.building-popup a {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
 }
