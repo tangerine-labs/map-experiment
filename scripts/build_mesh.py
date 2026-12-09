@@ -189,10 +189,15 @@ def write_tile(path, vertices: np.ndarray, triangles: np.ndarray, header: dict) 
     return len(data)
 
 
-def main() -> None:
-    buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
+def model_faces(buildings: gpd.GeoDataFrame, faces):
+    """Give the model's faces to footprints and keep the buildings that agree with the lidar.
+
+    Returns (check, triangles, owner, is_wall, ground): the numbers behind the decision
+    per footprint with model faces; the roof and wall triangles of the accepted
+    buildings, in EPSG:25832 with DVR90 heights; the footprint each belongs to; which
+    of them are walls; and the model's ground level under each footprint.
+    """
     footprints = buildings.geometry.values
-    faces = np.load(RAW / "citymodel" / "faces.npz")
     tree = shapely.STRtree(footprints)
 
     # Ground level under each building: the model's bottom faces.
@@ -203,7 +208,6 @@ def main() -> None:
     roof = faces["roof"]
     roof_owner = inside(roof, tree)
     check = check_against_lidar(buildings, roof, roof_owner, ground)
-    check.to_parquet(DERIVED / "mesh_buildings.parquet")
     accepted = check.index[check["agrees"]].values
     print(f"{len(check)} footprints have model faces; {len(accepted)} agree with the lidar ({len(accepted) / len(check):.0%})")
 
@@ -225,12 +229,27 @@ def main() -> None:
     owner = np.concatenate([roof_owner[keep_roof], wall_owner[keep_wall]])
     is_wall = np.concatenate([np.zeros(keep_roof.sum(), dtype=bool), np.ones(keep_wall.sum(), dtype=bool)])
     print(f"{keep_roof.sum()} roof and {keep_wall.sum()} wall triangles")
+    return check, triangles, owner, is_wall, ground
 
-    # Heights above each building's own ground. The foot of a wall follows the real
-    # ground, which slopes; on the viewer's flat ground it goes to zero.
+
+def heights_above_ground(triangles: np.ndarray, owner: np.ndarray, is_wall: np.ndarray, ground: pd.Series) -> np.ndarray:
+    """Each corner's height above its building's own ground, in metres.
+
+    The foot of a wall follows the real ground, which slopes; on the level ground a
+    building is stood on it goes to zero.
+    """
     z = triangles[:, :, 2] - ground.loc[owner].values[:, None]
     z[is_wall[:, None] & (z < NEAR)] = 0
-    z = np.clip(z, 0, 320)
+    return np.clip(z, 0, 320)
+
+
+def main() -> None:
+    buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
+    footprints = buildings.geometry.values
+    check, triangles, owner, is_wall, ground = model_faces(buildings, np.load(RAW / "citymodel" / "faces.npz"))
+    check.to_parquet(DERIVED / "mesh_buildings.parquet")
+    accepted = check.index[check["agrees"]].values
+    z = heights_above_ground(triangles, owner, is_wall, ground)
 
     # Into Web Mercator, then into units of the tile each building's centre is in.
     to_mercator = pyproj.Transformer.from_crs(25832, 3857, always_xy=True)
