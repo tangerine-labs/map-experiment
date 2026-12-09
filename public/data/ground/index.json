@@ -1,0 +1,1305 @@
+{
+ "crs": "EPSG:25832",
+ "bounds": [
+  716000,
+  6168000,
+  730000,
+  6183000
+ ],
+ "orientation": "north up: the first row of pixels is the northern edge, the first column the western edge",
+ "format": "image/webp",
+ "tileSize": 1000,
+ "pixelSize": 1.0,
+ "tilePixels": 1000,
+ "naming": "tiles/{west}_{south}.webp, the tile's south-west corner in metres",
+ "overview": {
+  "file": "overview.webp",
+  "bounds": [
+   716000,
+   6168000,
+   730000,
+   6183000
+  ],
+  "pixelSize": 8,
+  "width": 1750,
+  "height": 1875,
+  "bytes": 1447270
+ },
+ "attribution": "\u00a9 OpenStreetMap contributors, ODbL",
+ "attributionUrl": "https://www.openstreetmap.org/copyright",
+ "palette": {
+  "water": "#a9cbe0",
+  "land": "#ebe8e1",
+  "green": "#cfe1c0",
+  "wood": "#bbd5ad",
+  "sand": "#f0e8cc",
+  "pier": "#dedad2",
+  "plaza": "#f4f2ed",
+  "path": "#f7f5f1",
+  "rail": "#b4b1ab",
+  "road": "#ffffff",
+  "road_major": "#fbf0d0"
+ },
+ "tiles": [
+  {
+   "west": 716000,
+   "south": 6168000,
+   "file": "tiles/716000_6168000.webp",
+   "bytes": 49570
+  },
+  {
+   "west": 717000,
+   "south": 6168000,
+   "file": "tiles/717000_6168000.webp",
+   "bytes": 67272
+  },
+  {
+   "west": 718000,
+   "south": 6168000,
+   "file": "tiles/718000_6168000.webp",
+   "bytes": 48570
+  },
+  {
+   "west": 719000,
+   "south": 6168000,
+   "file": "tiles/719000_6168000.webp",
+   "bytes": 38594
+  },
+  {
+   "west": 720000,
+   "south": 6168000,
+   "file": "tiles/720000_6168000.webp",
+   "bytes": 25482
+  },
+  {
+   "west": 721000,
+   "south": 6168000,
+   "file": "tiles/721000_6168000.webp",
+   "bytes": 33366
+  },
+  {
+   "west": 722000,
+   "south": 6168000,
+   "file": "tiles/722000_6168000.webp",
+   "bytes": 12782
+  },
+  {
+   "west": 723000,
+   "south": 6168000,
+   "file": "tiles/723000_6168000.webp",
+   "bytes": 9920
+  },
+  {
+   "west": 724000,
+   "south": 6168000,
+   "file": "tiles/724000_6168000.webp",
+   "bytes": 13844
+  },
+  {
+   "west": 725000,
+   "south": 6168000,
+   "file": "tiles/725000_6168000.webp",
+   "bytes": 43766
+  },
+  {
+   "west": 726000,
+   "south": 6168000,
+   "file": "tiles/726000_6168000.webp",
+   "bytes": 50128
+  },
+  {
+   "west": 727000,
+   "south": 6168000,
+   "file": "tiles/727000_6168000.webp",
+   "bytes": 42484
+  },
+  {
+   "west": 728000,
+   "south": 6168000,
+   "file": "tiles/728000_6168000.webp",
+   "bytes": 41054
+  },
+  {
+   "west": 729000,
+   "south": 6168000,
+   "file": "tiles/729000_6168000.webp",
+   "bytes": 28242
+  },
+  {
+   "west": 716000,
+   "south": 6169000,
+   "file": "tiles/716000_6169000.webp",
+   "bytes": 71802
+  },
+  {
+   "west": 717000,
+   "south": 6169000,
+   "file": "tiles/717000_6169000.webp",
+   "bytes": 71460
+  },
+  {
+   "west": 718000,
+   "south": 6169000,
+   "file": "tiles/718000_6169000.webp",
+   "bytes": 68690
+  },
+  {
+   "west": 719000,
+   "south": 6169000,
+   "file": "tiles/719000_6169000.webp",
+   "bytes": 49842
+  },
+  {
+   "west": 720000,
+   "south": 6169000,
+   "file": "tiles/720000_6169000.webp",
+   "bytes": 9746
+  },
+  {
+   "west": 721000,
+   "south": 6169000,
+   "file": "tiles/721000_6169000.webp",
+   "bytes": 14740
+  },
+  {
+   "west": 722000,
+   "south": 6169000,
+   "file": "tiles/722000_6169000.webp",
+   "bytes": 41964
+  },
+  {
+   "west": 723000,
+   "south": 6169000,
+   "file": "tiles/723000_6169000.webp",
+   "bytes": 13046
+  },
+  {
+   "west": 724000,
+   "south": 6169000,
+   "file": "tiles/724000_6169000.webp",
+   "bytes": 54732
+  },
+  {
+   "west": 725000,
+   "south": 6169000,
+   "file": "tiles/725000_6169000.webp",
+   "bytes": 74862
+  },
+  {
+   "west": 726000,
+   "south": 6169000,
+   "file": "tiles/726000_6169000.webp",
+   "bytes": 43032
+  },
+  {
+   "west": 727000,
+   "south": 6169000,
+   "file": "tiles/727000_6169000.webp",
+   "bytes": 49088
+  },
+  {
+   "west": 728000,
+   "south": 6169000,
+   "file": "tiles/728000_6169000.webp",
+   "bytes": 56276
+  },
+  {
+   "west": 729000,
+   "south": 6169000,
+   "file": "tiles/729000_6169000.webp",
+   "bytes": 39992
+  },
+  {
+   "west": 716000,
+   "south": 6170000,
+   "file": "tiles/716000_6170000.webp",
+   "bytes": 49458
+  },
+  {
+   "west": 717000,
+   "south": 6170000,
+   "file": "tiles/717000_6170000.webp",
+   "bytes": 54648
+  },
+  {
+   "west": 718000,
+   "south": 6170000,
+   "file": "tiles/718000_6170000.webp",
+   "bytes": 56746
+  },
+  {
+   "west": 719000,
+   "south": 6170000,
+   "file": "tiles/719000_6170000.webp",
+   "bytes": 64476
+  },
+  {
+   "west": 720000,
+   "south": 6170000,
+   "file": "tiles/720000_6170000.webp",
+   "bytes": 32292
+  },
+  {
+   "west": 721000,
+   "south": 6170000,
+   "file": "tiles/721000_6170000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 722000,
+   "south": 6170000,
+   "file": "tiles/722000_6170000.webp",
+   "bytes": 42420
+  },
+  {
+   "west": 723000,
+   "south": 6170000,
+   "file": "tiles/723000_6170000.webp",
+   "bytes": 23544
+  },
+  {
+   "west": 724000,
+   "south": 6170000,
+   "file": "tiles/724000_6170000.webp",
+   "bytes": 58950
+  },
+  {
+   "west": 725000,
+   "south": 6170000,
+   "file": "tiles/725000_6170000.webp",
+   "bytes": 78248
+  },
+  {
+   "west": 726000,
+   "south": 6170000,
+   "file": "tiles/726000_6170000.webp",
+   "bytes": 74280
+  },
+  {
+   "west": 727000,
+   "south": 6170000,
+   "file": "tiles/727000_6170000.webp",
+   "bytes": 54942
+  },
+  {
+   "west": 728000,
+   "south": 6170000,
+   "file": "tiles/728000_6170000.webp",
+   "bytes": 53022
+  },
+  {
+   "west": 729000,
+   "south": 6170000,
+   "file": "tiles/729000_6170000.webp",
+   "bytes": 43834
+  },
+  {
+   "west": 716000,
+   "south": 6171000,
+   "file": "tiles/716000_6171000.webp",
+   "bytes": 40340
+  },
+  {
+   "west": 717000,
+   "south": 6171000,
+   "file": "tiles/717000_6171000.webp",
+   "bytes": 42348
+  },
+  {
+   "west": 718000,
+   "south": 6171000,
+   "file": "tiles/718000_6171000.webp",
+   "bytes": 70786
+  },
+  {
+   "west": 719000,
+   "south": 6171000,
+   "file": "tiles/719000_6171000.webp",
+   "bytes": 40200
+  },
+  {
+   "west": 720000,
+   "south": 6171000,
+   "file": "tiles/720000_6171000.webp",
+   "bytes": 70786
+  },
+  {
+   "west": 721000,
+   "south": 6171000,
+   "file": "tiles/721000_6171000.webp",
+   "bytes": 53412
+  },
+  {
+   "west": 722000,
+   "south": 6171000,
+   "file": "tiles/722000_6171000.webp",
+   "bytes": 62852
+  },
+  {
+   "west": 723000,
+   "south": 6171000,
+   "file": "tiles/723000_6171000.webp",
+   "bytes": 63330
+  },
+  {
+   "west": 724000,
+   "south": 6171000,
+   "file": "tiles/724000_6171000.webp",
+   "bytes": 55678
+  },
+  {
+   "west": 725000,
+   "south": 6171000,
+   "file": "tiles/725000_6171000.webp",
+   "bytes": 86686
+  },
+  {
+   "west": 726000,
+   "south": 6171000,
+   "file": "tiles/726000_6171000.webp",
+   "bytes": 59266
+  },
+  {
+   "west": 727000,
+   "south": 6171000,
+   "file": "tiles/727000_6171000.webp",
+   "bytes": 73834
+  },
+  {
+   "west": 728000,
+   "south": 6171000,
+   "file": "tiles/728000_6171000.webp",
+   "bytes": 86214
+  },
+  {
+   "west": 729000,
+   "south": 6171000,
+   "file": "tiles/729000_6171000.webp",
+   "bytes": 93142
+  },
+  {
+   "west": 716000,
+   "south": 6172000,
+   "file": "tiles/716000_6172000.webp",
+   "bytes": 57610
+  },
+  {
+   "west": 717000,
+   "south": 6172000,
+   "file": "tiles/717000_6172000.webp",
+   "bytes": 77100
+  },
+  {
+   "west": 718000,
+   "south": 6172000,
+   "file": "tiles/718000_6172000.webp",
+   "bytes": 76256
+  },
+  {
+   "west": 719000,
+   "south": 6172000,
+   "file": "tiles/719000_6172000.webp",
+   "bytes": 59234
+  },
+  {
+   "west": 720000,
+   "south": 6172000,
+   "file": "tiles/720000_6172000.webp",
+   "bytes": 69902
+  },
+  {
+   "west": 721000,
+   "south": 6172000,
+   "file": "tiles/721000_6172000.webp",
+   "bytes": 80082
+  },
+  {
+   "west": 722000,
+   "south": 6172000,
+   "file": "tiles/722000_6172000.webp",
+   "bytes": 109852
+  },
+  {
+   "west": 723000,
+   "south": 6172000,
+   "file": "tiles/723000_6172000.webp",
+   "bytes": 115502
+  },
+  {
+   "west": 724000,
+   "south": 6172000,
+   "file": "tiles/724000_6172000.webp",
+   "bytes": 58602
+  },
+  {
+   "west": 725000,
+   "south": 6172000,
+   "file": "tiles/725000_6172000.webp",
+   "bytes": 53374
+  },
+  {
+   "west": 726000,
+   "south": 6172000,
+   "file": "tiles/726000_6172000.webp",
+   "bytes": 42622
+  },
+  {
+   "west": 727000,
+   "south": 6172000,
+   "file": "tiles/727000_6172000.webp",
+   "bytes": 65406
+  },
+  {
+   "west": 728000,
+   "south": 6172000,
+   "file": "tiles/728000_6172000.webp",
+   "bytes": 75586
+  },
+  {
+   "west": 729000,
+   "south": 6172000,
+   "file": "tiles/729000_6172000.webp",
+   "bytes": 73352
+  },
+  {
+   "west": 716000,
+   "south": 6173000,
+   "file": "tiles/716000_6173000.webp",
+   "bytes": 68948
+  },
+  {
+   "west": 717000,
+   "south": 6173000,
+   "file": "tiles/717000_6173000.webp",
+   "bytes": 57068
+  },
+  {
+   "west": 718000,
+   "south": 6173000,
+   "file": "tiles/718000_6173000.webp",
+   "bytes": 71844
+  },
+  {
+   "west": 719000,
+   "south": 6173000,
+   "file": "tiles/719000_6173000.webp",
+   "bytes": 74186
+  },
+  {
+   "west": 720000,
+   "south": 6173000,
+   "file": "tiles/720000_6173000.webp",
+   "bytes": 98088
+  },
+  {
+   "west": 721000,
+   "south": 6173000,
+   "file": "tiles/721000_6173000.webp",
+   "bytes": 90660
+  },
+  {
+   "west": 722000,
+   "south": 6173000,
+   "file": "tiles/722000_6173000.webp",
+   "bytes": 134276
+  },
+  {
+   "west": 723000,
+   "south": 6173000,
+   "file": "tiles/723000_6173000.webp",
+   "bytes": 103456
+  },
+  {
+   "west": 724000,
+   "south": 6173000,
+   "file": "tiles/724000_6173000.webp",
+   "bytes": 88954
+  },
+  {
+   "west": 725000,
+   "south": 6173000,
+   "file": "tiles/725000_6173000.webp",
+   "bytes": 80074
+  },
+  {
+   "west": 726000,
+   "south": 6173000,
+   "file": "tiles/726000_6173000.webp",
+   "bytes": 83550
+  },
+  {
+   "west": 727000,
+   "south": 6173000,
+   "file": "tiles/727000_6173000.webp",
+   "bytes": 67758
+  },
+  {
+   "west": 728000,
+   "south": 6173000,
+   "file": "tiles/728000_6173000.webp",
+   "bytes": 71064
+  },
+  {
+   "west": 729000,
+   "south": 6173000,
+   "file": "tiles/729000_6173000.webp",
+   "bytes": 35998
+  },
+  {
+   "west": 716000,
+   "south": 6174000,
+   "file": "tiles/716000_6174000.webp",
+   "bytes": 75250
+  },
+  {
+   "west": 717000,
+   "south": 6174000,
+   "file": "tiles/717000_6174000.webp",
+   "bytes": 62488
+  },
+  {
+   "west": 718000,
+   "south": 6174000,
+   "file": "tiles/718000_6174000.webp",
+   "bytes": 37542
+  },
+  {
+   "west": 719000,
+   "south": 6174000,
+   "file": "tiles/719000_6174000.webp",
+   "bytes": 64128
+  },
+  {
+   "west": 720000,
+   "south": 6174000,
+   "file": "tiles/720000_6174000.webp",
+   "bytes": 62896
+  },
+  {
+   "west": 721000,
+   "south": 6174000,
+   "file": "tiles/721000_6174000.webp",
+   "bytes": 78052
+  },
+  {
+   "west": 722000,
+   "south": 6174000,
+   "file": "tiles/722000_6174000.webp",
+   "bytes": 101090
+  },
+  {
+   "west": 723000,
+   "south": 6174000,
+   "file": "tiles/723000_6174000.webp",
+   "bytes": 122048
+  },
+  {
+   "west": 724000,
+   "south": 6174000,
+   "file": "tiles/724000_6174000.webp",
+   "bytes": 114270
+  },
+  {
+   "west": 725000,
+   "south": 6174000,
+   "file": "tiles/725000_6174000.webp",
+   "bytes": 110178
+  },
+  {
+   "west": 726000,
+   "south": 6174000,
+   "file": "tiles/726000_6174000.webp",
+   "bytes": 85718
+  },
+  {
+   "west": 727000,
+   "south": 6174000,
+   "file": "tiles/727000_6174000.webp",
+   "bytes": 77606
+  },
+  {
+   "west": 728000,
+   "south": 6174000,
+   "file": "tiles/728000_6174000.webp",
+   "bytes": 84754
+  },
+  {
+   "west": 729000,
+   "south": 6174000,
+   "file": "tiles/729000_6174000.webp",
+   "bytes": 5300
+  },
+  {
+   "west": 716000,
+   "south": 6175000,
+   "file": "tiles/716000_6175000.webp",
+   "bytes": 59644
+  },
+  {
+   "west": 717000,
+   "south": 6175000,
+   "file": "tiles/717000_6175000.webp",
+   "bytes": 50926
+  },
+  {
+   "west": 718000,
+   "south": 6175000,
+   "file": "tiles/718000_6175000.webp",
+   "bytes": 45396
+  },
+  {
+   "west": 719000,
+   "south": 6175000,
+   "file": "tiles/719000_6175000.webp",
+   "bytes": 70432
+  },
+  {
+   "west": 720000,
+   "south": 6175000,
+   "file": "tiles/720000_6175000.webp",
+   "bytes": 75638
+  },
+  {
+   "west": 721000,
+   "south": 6175000,
+   "file": "tiles/721000_6175000.webp",
+   "bytes": 105476
+  },
+  {
+   "west": 722000,
+   "south": 6175000,
+   "file": "tiles/722000_6175000.webp",
+   "bytes": 81492
+  },
+  {
+   "west": 723000,
+   "south": 6175000,
+   "file": "tiles/723000_6175000.webp",
+   "bytes": 85430
+  },
+  {
+   "west": 724000,
+   "south": 6175000,
+   "file": "tiles/724000_6175000.webp",
+   "bytes": 114820
+  },
+  {
+   "west": 725000,
+   "south": 6175000,
+   "file": "tiles/725000_6175000.webp",
+   "bytes": 102658
+  },
+  {
+   "west": 726000,
+   "south": 6175000,
+   "file": "tiles/726000_6175000.webp",
+   "bytes": 103130
+  },
+  {
+   "west": 727000,
+   "south": 6175000,
+   "file": "tiles/727000_6175000.webp",
+   "bytes": 49508
+  },
+  {
+   "west": 728000,
+   "south": 6175000,
+   "file": "tiles/728000_6175000.webp",
+   "bytes": 48044
+  },
+  {
+   "west": 729000,
+   "south": 6175000,
+   "file": "tiles/729000_6175000.webp",
+   "bytes": 16516
+  },
+  {
+   "west": 716000,
+   "south": 6176000,
+   "file": "tiles/716000_6176000.webp",
+   "bytes": 58816
+  },
+  {
+   "west": 717000,
+   "south": 6176000,
+   "file": "tiles/717000_6176000.webp",
+   "bytes": 71050
+  },
+  {
+   "west": 718000,
+   "south": 6176000,
+   "file": "tiles/718000_6176000.webp",
+   "bytes": 58894
+  },
+  {
+   "west": 719000,
+   "south": 6176000,
+   "file": "tiles/719000_6176000.webp",
+   "bytes": 90288
+  },
+  {
+   "west": 720000,
+   "south": 6176000,
+   "file": "tiles/720000_6176000.webp",
+   "bytes": 100382
+  },
+  {
+   "west": 721000,
+   "south": 6176000,
+   "file": "tiles/721000_6176000.webp",
+   "bytes": 89898
+  },
+  {
+   "west": 722000,
+   "south": 6176000,
+   "file": "tiles/722000_6176000.webp",
+   "bytes": 98304
+  },
+  {
+   "west": 723000,
+   "south": 6176000,
+   "file": "tiles/723000_6176000.webp",
+   "bytes": 84866
+  },
+  {
+   "west": 724000,
+   "south": 6176000,
+   "file": "tiles/724000_6176000.webp",
+   "bytes": 102778
+  },
+  {
+   "west": 725000,
+   "south": 6176000,
+   "file": "tiles/725000_6176000.webp",
+   "bytes": 79492
+  },
+  {
+   "west": 726000,
+   "south": 6176000,
+   "file": "tiles/726000_6176000.webp",
+   "bytes": 92148
+  },
+  {
+   "west": 727000,
+   "south": 6176000,
+   "file": "tiles/727000_6176000.webp",
+   "bytes": 75396
+  },
+  {
+   "west": 728000,
+   "south": 6176000,
+   "file": "tiles/728000_6176000.webp",
+   "bytes": 25412
+  },
+  {
+   "west": 729000,
+   "south": 6176000,
+   "file": "tiles/729000_6176000.webp",
+   "bytes": 4764
+  },
+  {
+   "west": 716000,
+   "south": 6177000,
+   "file": "tiles/716000_6177000.webp",
+   "bytes": 70088
+  },
+  {
+   "west": 717000,
+   "south": 6177000,
+   "file": "tiles/717000_6177000.webp",
+   "bytes": 58520
+  },
+  {
+   "west": 718000,
+   "south": 6177000,
+   "file": "tiles/718000_6177000.webp",
+   "bytes": 51396
+  },
+  {
+   "west": 719000,
+   "south": 6177000,
+   "file": "tiles/719000_6177000.webp",
+   "bytes": 55870
+  },
+  {
+   "west": 720000,
+   "south": 6177000,
+   "file": "tiles/720000_6177000.webp",
+   "bytes": 69090
+  },
+  {
+   "west": 721000,
+   "south": 6177000,
+   "file": "tiles/721000_6177000.webp",
+   "bytes": 80792
+  },
+  {
+   "west": 722000,
+   "south": 6177000,
+   "file": "tiles/722000_6177000.webp",
+   "bytes": 90294
+  },
+  {
+   "west": 723000,
+   "south": 6177000,
+   "file": "tiles/723000_6177000.webp",
+   "bytes": 93404
+  },
+  {
+   "west": 724000,
+   "south": 6177000,
+   "file": "tiles/724000_6177000.webp",
+   "bytes": 100008
+  },
+  {
+   "west": 725000,
+   "south": 6177000,
+   "file": "tiles/725000_6177000.webp",
+   "bytes": 116558
+  },
+  {
+   "west": 726000,
+   "south": 6177000,
+   "file": "tiles/726000_6177000.webp",
+   "bytes": 58456
+  },
+  {
+   "west": 727000,
+   "south": 6177000,
+   "file": "tiles/727000_6177000.webp",
+   "bytes": 59540
+  },
+  {
+   "west": 728000,
+   "south": 6177000,
+   "file": "tiles/728000_6177000.webp",
+   "bytes": 11408
+  },
+  {
+   "west": 729000,
+   "south": 6177000,
+   "file": "tiles/729000_6177000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 716000,
+   "south": 6178000,
+   "file": "tiles/716000_6178000.webp",
+   "bytes": 71406
+  },
+  {
+   "west": 717000,
+   "south": 6178000,
+   "file": "tiles/717000_6178000.webp",
+   "bytes": 72680
+  },
+  {
+   "west": 718000,
+   "south": 6178000,
+   "file": "tiles/718000_6178000.webp",
+   "bytes": 50030
+  },
+  {
+   "west": 719000,
+   "south": 6178000,
+   "file": "tiles/719000_6178000.webp",
+   "bytes": 48914
+  },
+  {
+   "west": 720000,
+   "south": 6178000,
+   "file": "tiles/720000_6178000.webp",
+   "bytes": 84452
+  },
+  {
+   "west": 721000,
+   "south": 6178000,
+   "file": "tiles/721000_6178000.webp",
+   "bytes": 84086
+  },
+  {
+   "west": 722000,
+   "south": 6178000,
+   "file": "tiles/722000_6178000.webp",
+   "bytes": 82560
+  },
+  {
+   "west": 723000,
+   "south": 6178000,
+   "file": "tiles/723000_6178000.webp",
+   "bytes": 89324
+  },
+  {
+   "west": 724000,
+   "south": 6178000,
+   "file": "tiles/724000_6178000.webp",
+   "bytes": 80598
+  },
+  {
+   "west": 725000,
+   "south": 6178000,
+   "file": "tiles/725000_6178000.webp",
+   "bytes": 98852
+  },
+  {
+   "west": 726000,
+   "south": 6178000,
+   "file": "tiles/726000_6178000.webp",
+   "bytes": 19578
+  },
+  {
+   "west": 727000,
+   "south": 6178000,
+   "file": "tiles/727000_6178000.webp",
+   "bytes": 27762
+  },
+  {
+   "west": 728000,
+   "south": 6178000,
+   "file": "tiles/728000_6178000.webp",
+   "bytes": 15008
+  },
+  {
+   "west": 729000,
+   "south": 6178000,
+   "file": "tiles/729000_6178000.webp",
+   "bytes": 904
+  },
+  {
+   "west": 716000,
+   "south": 6179000,
+   "file": "tiles/716000_6179000.webp",
+   "bytes": 64958
+  },
+  {
+   "west": 717000,
+   "south": 6179000,
+   "file": "tiles/717000_6179000.webp",
+   "bytes": 94594
+  },
+  {
+   "west": 718000,
+   "south": 6179000,
+   "file": "tiles/718000_6179000.webp",
+   "bytes": 78562
+  },
+  {
+   "west": 719000,
+   "south": 6179000,
+   "file": "tiles/719000_6179000.webp",
+   "bytes": 52770
+  },
+  {
+   "west": 720000,
+   "south": 6179000,
+   "file": "tiles/720000_6179000.webp",
+   "bytes": 68780
+  },
+  {
+   "west": 721000,
+   "south": 6179000,
+   "file": "tiles/721000_6179000.webp",
+   "bytes": 80302
+  },
+  {
+   "west": 722000,
+   "south": 6179000,
+   "file": "tiles/722000_6179000.webp",
+   "bytes": 112528
+  },
+  {
+   "west": 723000,
+   "south": 6179000,
+   "file": "tiles/723000_6179000.webp",
+   "bytes": 123236
+  },
+  {
+   "west": 724000,
+   "south": 6179000,
+   "file": "tiles/724000_6179000.webp",
+   "bytes": 82790
+  },
+  {
+   "west": 725000,
+   "south": 6179000,
+   "file": "tiles/725000_6179000.webp",
+   "bytes": 103416
+  },
+  {
+   "west": 726000,
+   "south": 6179000,
+   "file": "tiles/726000_6179000.webp",
+   "bytes": 22732
+  },
+  {
+   "west": 727000,
+   "south": 6179000,
+   "file": "tiles/727000_6179000.webp",
+   "bytes": 7976
+  },
+  {
+   "west": 728000,
+   "south": 6179000,
+   "file": "tiles/728000_6179000.webp",
+   "bytes": 4596
+  },
+  {
+   "west": 729000,
+   "south": 6179000,
+   "file": "tiles/729000_6179000.webp",
+   "bytes": 6436
+  },
+  {
+   "west": 716000,
+   "south": 6180000,
+   "file": "tiles/716000_6180000.webp",
+   "bytes": 92316
+  },
+  {
+   "west": 717000,
+   "south": 6180000,
+   "file": "tiles/717000_6180000.webp",
+   "bytes": 72418
+  },
+  {
+   "west": 718000,
+   "south": 6180000,
+   "file": "tiles/718000_6180000.webp",
+   "bytes": 84674
+  },
+  {
+   "west": 719000,
+   "south": 6180000,
+   "file": "tiles/719000_6180000.webp",
+   "bytes": 69412
+  },
+  {
+   "west": 720000,
+   "south": 6180000,
+   "file": "tiles/720000_6180000.webp",
+   "bytes": 49008
+  },
+  {
+   "west": 721000,
+   "south": 6180000,
+   "file": "tiles/721000_6180000.webp",
+   "bytes": 73690
+  },
+  {
+   "west": 722000,
+   "south": 6180000,
+   "file": "tiles/722000_6180000.webp",
+   "bytes": 92254
+  },
+  {
+   "west": 723000,
+   "south": 6180000,
+   "file": "tiles/723000_6180000.webp",
+   "bytes": 110926
+  },
+  {
+   "west": 724000,
+   "south": 6180000,
+   "file": "tiles/724000_6180000.webp",
+   "bytes": 83072
+  },
+  {
+   "west": 725000,
+   "south": 6180000,
+   "file": "tiles/725000_6180000.webp",
+   "bytes": 56452
+  },
+  {
+   "west": 726000,
+   "south": 6180000,
+   "file": "tiles/726000_6180000.webp",
+   "bytes": 36586
+  },
+  {
+   "west": 727000,
+   "south": 6180000,
+   "file": "tiles/727000_6180000.webp",
+   "bytes": 30804
+  },
+  {
+   "west": 728000,
+   "south": 6180000,
+   "file": "tiles/728000_6180000.webp",
+   "bytes": 9074
+  },
+  {
+   "west": 729000,
+   "south": 6180000,
+   "file": "tiles/729000_6180000.webp",
+   "bytes": 1412
+  },
+  {
+   "west": 716000,
+   "south": 6181000,
+   "file": "tiles/716000_6181000.webp",
+   "bytes": 102468
+  },
+  {
+   "west": 717000,
+   "south": 6181000,
+   "file": "tiles/717000_6181000.webp",
+   "bytes": 52624
+  },
+  {
+   "west": 718000,
+   "south": 6181000,
+   "file": "tiles/718000_6181000.webp",
+   "bytes": 87450
+  },
+  {
+   "west": 719000,
+   "south": 6181000,
+   "file": "tiles/719000_6181000.webp",
+   "bytes": 70660
+  },
+  {
+   "west": 720000,
+   "south": 6181000,
+   "file": "tiles/720000_6181000.webp",
+   "bytes": 48206
+  },
+  {
+   "west": 721000,
+   "south": 6181000,
+   "file": "tiles/721000_6181000.webp",
+   "bytes": 50658
+  },
+  {
+   "west": 722000,
+   "south": 6181000,
+   "file": "tiles/722000_6181000.webp",
+   "bytes": 53292
+  },
+  {
+   "west": 723000,
+   "south": 6181000,
+   "file": "tiles/723000_6181000.webp",
+   "bytes": 63640
+  },
+  {
+   "west": 724000,
+   "south": 6181000,
+   "file": "tiles/724000_6181000.webp",
+   "bytes": 79366
+  },
+  {
+   "west": 725000,
+   "south": 6181000,
+   "file": "tiles/725000_6181000.webp",
+   "bytes": 20784
+  },
+  {
+   "west": 726000,
+   "south": 6181000,
+   "file": "tiles/726000_6181000.webp",
+   "bytes": 18972
+  },
+  {
+   "west": 727000,
+   "south": 6181000,
+   "file": "tiles/727000_6181000.webp",
+   "bytes": 8068
+  },
+  {
+   "west": 728000,
+   "south": 6181000,
+   "file": "tiles/728000_6181000.webp",
+   "bytes": 5366
+  },
+  {
+   "west": 729000,
+   "south": 6181000,
+   "file": "tiles/729000_6181000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 716000,
+   "south": 6182000,
+   "file": "tiles/716000_6182000.webp",
+   "bytes": 66194
+  },
+  {
+   "west": 717000,
+   "south": 6182000,
+   "file": "tiles/717000_6182000.webp",
+   "bytes": 88802
+  },
+  {
+   "west": 718000,
+   "south": 6182000,
+   "file": "tiles/718000_6182000.webp",
+   "bytes": 69948
+  },
+  {
+   "west": 719000,
+   "south": 6182000,
+   "file": "tiles/719000_6182000.webp",
+   "bytes": 66306
+  },
+  {
+   "west": 720000,
+   "south": 6182000,
+   "file": "tiles/720000_6182000.webp",
+   "bytes": 59854
+  },
+  {
+   "west": 721000,
+   "south": 6182000,
+   "file": "tiles/721000_6182000.webp",
+   "bytes": 51854
+  },
+  {
+   "west": 722000,
+   "south": 6182000,
+   "file": "tiles/722000_6182000.webp",
+   "bytes": 52904
+  },
+  {
+   "west": 723000,
+   "south": 6182000,
+   "file": "tiles/723000_6182000.webp",
+   "bytes": 60260
+  },
+  {
+   "west": 724000,
+   "south": 6182000,
+   "file": "tiles/724000_6182000.webp",
+   "bytes": 48752
+  },
+  {
+   "west": 725000,
+   "south": 6182000,
+   "file": "tiles/725000_6182000.webp",
+   "bytes": 858
+  },
+  {
+   "west": 726000,
+   "south": 6182000,
+   "file": "tiles/726000_6182000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 727000,
+   "south": 6182000,
+   "file": "tiles/727000_6182000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 728000,
+   "south": 6182000,
+   "file": "tiles/728000_6182000.webp",
+   "bytes": 86
+  },
+  {
+   "west": 729000,
+   "south": 6182000,
+   "file": "tiles/729000_6182000.webp",
+   "bytes": 86
+  }
+ ]
+}
