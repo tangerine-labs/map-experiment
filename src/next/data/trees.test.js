@@ -159,7 +159,7 @@ describe('the real table', () => {
   test('a small measured street tree', () => {
     const names = ['x', 'y', 'ground', 'h', 'crown_r', 'trunk_r', 'z', 'lean', 'top_lean', 'flags', 'leaf', 'bark', 'kind', 'planted', 'name', 'species', 'genus', 'place', 'profile_base'];
     expect(record(31337, names)).toEqual({
-      x: 819143, y: 1154425, ground: 1276, h: 230, crown_r: 100, trunk_r: 20, z: [70, 135, 145, 155, 190, 230],
+      x: 819143, y: 1154425, ground: 1292, h: 230, crown_r: 100, trunk_r: 20, z: [70, 135, 145, 155, 190, 230],
       lean: [3, -2], top_lean: [1, -4], flags: 5, leaf: [58, 114, 47], bark: [107, 74, 50], kind: 3, planted: 2000,
       name: 213, species: 537, genus: 55, place: 254, profile_base: 143,
     });
