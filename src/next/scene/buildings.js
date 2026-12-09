@@ -19,7 +19,6 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   NearestFilter,
-  Scene,
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { visibleRuns } from '../data/buildings.js';
@@ -52,9 +51,10 @@ function surfaceTexture() {
  * `reshaped()` says that what stands in the scene, and so its shadows, has
  * changed. Returns `show(level, key, tile)` and `hide(level, key)` for tiles as
  * they come and go, `setDetail(on)`, `setMode(mode)`, `setHighlight(ids)`, and
- * for picking `pickScene` and `resolve(pixel)`.
+ * for picking `resolve(pixel)`: the buildings are drawn into `pickScene` too,
+ * each in a colour that says which it is.
  */
-export function createBuildingScene({ scene, frame, tiling, invalidate, reshaped = () => {} }) {
+export function createBuildingScene({ scene, pickScene, frame, tiling, invalidate, reshaped = () => {} }) {
   const surfaces = surfaceTexture();
   // The texture's values are used as they are: the material's own factors stay at 1.
   // Both sides of a face are drawn: a few of the city model's walls are wound
@@ -79,7 +79,6 @@ export function createBuildingScene({ scene, frame, tiling, invalidate, reshaped
 
   const group = new Group();
   scene.add(group);
-  const pickScene = new Scene();
 
   const tiles = { coarse: new Map(), detail: new Map() };
   const pending = new Map(); // tiles being read, by level and key
@@ -207,7 +206,6 @@ export function createBuildingScene({ scene, frame, tiling, invalidate, reshaped
   }
 
   return {
-    pickScene,
     material,
 
     /** Draw a tile that has arrived: `list` is its buildings and `mesh` its .glb file's bytes. */
@@ -274,13 +272,14 @@ export function createBuildingScene({ scene, frame, tiling, invalidate, reshaped
     },
 
     /**
-     * The building a pixel of the pick scene shows, as { level, key, k, id } with
-     * `k` its place in the tile's list, or null. `pixel` is its red, green, blue.
+     * The building a pixel of the pick scene shows, as { kind: 'building', level,
+     * key, k, id } with `k` its place in the tile's list, or null. `pixel` is its
+     * red, green, blue.
      */
     resolve([red, green, blue]) {
       const tile = slots[blue];
       const k = red + green * 256;
-      return tile && k < tile.list.id.length ? { level: tile.level, key: tile.key, k, id: tile.list.id[k] } : null;
+      return tile && k < tile.list.id.length ? { kind: 'building', level: tile.level, key: tile.key, k, id: tile.list.id[k] } : null;
     },
 
     /** How many tiles are drawn, for the console. */

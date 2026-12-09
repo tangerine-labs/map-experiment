@@ -6,9 +6,12 @@
 //             and the compass direction looked in, clockwise from true north
 //   viewport  { width, height } of the canvas in CSS pixels
 //   mode      the colour mode of the buildings, an id from modes.js
-//   hover     the id of the building under the pointer, or null
-//   selected  the building that was clicked, { id, properties }, or null;
-//             `properties` is null until its details have been read
+//   hover     what is under the pointer, { kind, id }, or null: `kind` is
+//             'building' with the building's id, or 'tree' with the tree's
+//             number in the tree table
+//   selected  what was clicked, or null: { kind: 'building', id, properties },
+//             where `properties` is null until the building's details have
+//             been read, or { kind: 'tree', id }
 //   trees     whether the trees are drawn
 
 export function createStore(initial) {

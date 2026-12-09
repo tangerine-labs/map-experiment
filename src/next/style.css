@@ -225,6 +225,7 @@ body {
 .building-popup td:first-child {
   padding-right: 14px;
   color: #57606a;
+  white-space: nowrap;
 }
 
 .building-popup td:last-child {
@@ -242,10 +243,19 @@ body {
   display: inline-block;
   margin-top: 6px;
   font-size: 11px;
+}
+
+.building-popup .kicker {
+  margin: 0 0 2px;
+  font-size: 11px;
+  color: #57606a;
+}
+
 /* The layer switches, at the foot of the panel. */
 #layers {
   margin-top: 10px;
-  font-size: 13px;
+  font-size: 12px;
+  color: #57606a;
 }
 
 #layers label {

@@ -28,14 +28,24 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
+  NoBlending,
   PerspectiveCamera,
+  RingGeometry,
   Sphere,
   Vector3,
 } from 'three';
 import { cellsOf } from '../data/trees.js';
 import { DETAIL, LINEAR, treeSize, writeTree } from '../geo/treeshape.js';
 import { viewRange } from '../geo/view.js';
+import { HIGHLIGHT_COLOUR } from '../modes.js';
+
+/**
+ * The alpha of a pixel of the pick scene that shows a tree. Its red, green and
+ * blue are then the tree's number, lowest byte first.
+ */
+export const TREE_MARK = 254;
 
 const CELL = 250; // metres across a cell
 const MAX_NEAR_CELLS = 22; // each is a draw call
@@ -68,6 +78,9 @@ const TURN = 6; // degrees
 const MOVE = 0.06; // share of the camera's distance
 
 const RAD = Math.PI / 180;
+
+const RING_GAP = 0.6; // metres between a marked tree's crown and the ring around it
+const RING_LIFT = 0.3; // metres the ring lies above the ground at the trunk
 
 // A shape to scale by a tree's size: `rings` are [height, radius] pairs from the
 // bottom up. It ends in a point at the heights `bottom` and `top`; a bottom of
@@ -129,21 +142,35 @@ const SHAPES = {
 /**
  * Adds the trees of `table` (see data/trees.js) to `scene`. `frame` is the
  * viewer's frame, `invalidate()` asks for a frame, and `reshaped()` says that
- * the trees that cast shadows, the near and the mid ones, have changed. Returns
+ * the trees that cast shadows, the near and the mid ones, have changed. Every
+ * tree drawn is drawn into `pickScene` too, in a colour that is its number
+ * (TREE_MARK). Returns
  *
  *   look(view, camera)  follow the state's camera `view`; `camera` is the three camera
  *   step()              call at the start of every frame: builds what is waiting
  *   show(on)            draw the trees or not
+ *   mark(trees)         ring these trees (their numbers) on the ground, and no others
  *   treeOf(hit)         the number of the tree a three.js raycast `hit`, or -1
  *   stats()             what is drawn, for measuring
  */
-export function createTreeScene({ scene, frame, table, invalidate, reshaped = () => {} }) {
+export function createTreeScene({ scene, pickScene, frame, table, invalidate, reshaped = () => {} }) {
   const { columns: c, scale: s, count } = table;
   const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0 });
   const group = new Group();
   const nearGroup = new Group();
   group.add(nearGroup);
   scene.add(group);
+
+  // For picking, every mesh has a twin of the same triangles in the pick scene.
+  // A twin is not blended with what is behind it; being "transparent" only
+  // lets its alpha, the mark of a tree, through to the pixel.
+  const pick = { fog: false, toneMapped: false, transparent: true, blending: NoBlending, opacity: TREE_MARK / 255 };
+  const pickMaterial = new MeshBasicMaterial(pick);
+  const pickNearMaterial = new MeshBasicMaterial({ ...pick, vertexColors: true });
+  const pickGroup = new Group();
+  const pickNearGroup = new Group();
+  pickGroup.add(pickNearGroup);
+  pickScene.add(pickGroup);
 
   // Per tree, what the instanced shapes need: where the crown starts, its size
   // and a turn about the trunk so that no two look alike. In scene coordinates.
@@ -204,6 +231,15 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
     mesh.userData.triangles = mesh.geometry.index.count / 3;
     mesh.receiveShadow = true;
     group.add(mesh);
+    // The twin stands where the mesh does, and has the trees' numbers for colours.
+    const twin = new InstancedMesh(mesh.geometry, pickMaterial, capacity);
+    twin.instanceMatrix = mesh.instanceMatrix;
+    twin.instanceColor = new InstancedBufferAttribute(new Uint8Array(capacity * 3), 3, true);
+    twin.instanceColor.setUsage(DynamicDrawUsage);
+    twin.count = 0;
+    twin.frustumCulled = false;
+    pickGroup.add(twin);
+    mesh.userData.twin = twin;
     return mesh;
   }
   const midCapacity = MID_TREES + 8000; // room for cells that are waiting to be built
@@ -246,6 +282,10 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
     colour[n * 3 + 1] = colours[i * 3 + 1];
     colour[n * 3 + 2] = colours[i * 3 + 2];
     mesh.userData.trees[n] = i;
+    const number = mesh.userData.twin.instanceColor.array;
+    number[n * 3] = i & 255;
+    number[n * 3 + 1] = (i >> 8) & 255;
+    number[n * 3 + 2] = i >> 16;
     mesh.count = n + 1;
   }
 
@@ -265,12 +305,14 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
   const perTree = Object.fromEntries(Object.entries(shapes).map(([name, mesh]) => [name, mesh.userData.triangles]));
 
   function upload(mesh) {
-    for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
+    const { twin } = mesh.userData;
+    for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, twin.instanceColor]) {
       attribute.clearUpdateRanges();
       attribute.addUpdateRange(0, mesh.count * attribute.itemSize);
       attribute.needsUpdate = true;
     }
-    mesh.visible = mesh.count > 0;
+    twin.count = mesh.count;
+    twin.visible = mesh.visible = mesh.count > 0;
   }
 
   // --- Near cells ---------------------------------------------------------------
@@ -296,6 +338,7 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
         colour: new Float32Array(vertices * 3),
         index: new (vertices > 65535 ? Uint32Array : Uint16Array)(triangles * 3),
       },
+      number: new Uint8Array(vertices * 3), // the tree each vertex belongs to, for picking
       // The first triangle of each tree, and the end of the last: tells which tree a triangle is.
       starts: new Uint32Array(cell.trees.length + 1),
     };
@@ -310,6 +353,11 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
       // Positions are measured from the cell's middle, which is where its mesh is put.
       writeTree(table, i, detail, trunkAt[i * 3] - cell.x, trunkAt[i * 3 + 2] - cell.z, out, job.vertex, job.triangle);
       const [vertices, triangles] = treeSize(table, i, detail);
+      for (let v = job.vertex * 3; v < (job.vertex + vertices) * 3; v += 3) {
+        job.number[v] = i & 255;
+        job.number[v + 1] = (i >> 8) & 255;
+        job.number[v + 2] = i >> 16;
+      }
       starts[job.next] = job.triangle;
       job.vertex += vertices;
       job.triangle += triangles;
@@ -333,7 +381,18 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData = { trees: cell.trees, starts, triangles: job.triangle };
+    const twinGeometry = new BufferGeometry();
+    twinGeometry.setAttribute('position', geometry.attributes.position);
+    twinGeometry.setAttribute('color', new BufferAttribute(job.number, 3, true));
+    twinGeometry.setIndex(geometry.index);
+    twinGeometry.boundingSphere = geometry.boundingSphere;
+    const twin = new Mesh(twinGeometry, pickNearMaterial);
+    twin.position.copy(mesh.position);
+    twin.updateMatrixWorld();
+    twin.matrixAutoUpdate = false;
+    twin.visible = false;
+    pickNearGroup.add(twin);
+    mesh.userData = { trees: cell.trees, starts, triangles: job.triangle, twin };
     nearGroup.add(mesh);
     built.set(keyOf(cell, level), mesh);
     builtTriangles += job.triangle;
@@ -349,9 +408,24 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
       built.delete(key);
       builtTriangles -= mesh.userData.triangles;
       nearGroup.remove(mesh);
+      pickNearGroup.remove(mesh.userData.twin);
       mesh.geometry.dispose();
+      mesh.userData.twin.geometry.dispose();
     }
   }
+
+  // --- Marked trees ---------------------------------------------------------------
+
+  // A ring on the ground around the crown, for the tree under the pointer and
+  // the one clicked: it shows whatever way the tree itself is drawn.
+  const ringMaterial = new MeshBasicMaterial({ color: HIGHLIGHT_COLOUR, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const ringGeometry = new RingGeometry(1, 1.15, 48).rotateX(-Math.PI / 2);
+  const rings = [0, 1].map(() => {
+    const ring = new Mesh(ringGeometry, ringMaterial);
+    ring.visible = false;
+    group.add(ring);
+    return ring;
+  });
 
   // --- Choosing what is drawn how -------------------------------------------------
 
@@ -499,7 +573,10 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
     lists = { mid: midKey, far: farKey, dot: dotKey };
 
     let cast = midKey;
-    for (const [key, mesh] of built) if (mesh.visible) cast += ` ${key}`;
+    for (const [key, mesh] of built) {
+      mesh.userData.twin.visible = mesh.visible;
+      if (mesh.visible) cast += ` ${key}`;
+    }
     if (cast !== casting) {
       casting = cast;
       reshaped();
@@ -547,9 +624,21 @@ export function createTreeScene({ scene, frame, table, invalidate, reshaped = ()
     show(on) {
       if (on === visible) return;
       visible = on;
-      group.visible = on;
+      group.visible = pickGroup.visible = on;
       if (on && lookedAt) choose();
       reshaped();
+      invalidate();
+    },
+
+    mark(trees) {
+      rings.forEach((ring, k) => {
+        const i = trees[k];
+        ring.visible = i !== undefined;
+        if (!ring.visible) return;
+        const radius = size[i * 3] + RING_GAP;
+        ring.position.set(trunkAt[i * 3], trunkAt[i * 3 + 1] + RING_LIFT, trunkAt[i * 3 + 2]);
+        ring.scale.set(radius, 1, radius);
+      });
       invalidate();
     },
 

@@ -14,6 +14,9 @@ export function createRenderer({ canvas, state }) {
   // towards white, so what the legend shows is what is drawn (see sky.js).
   renderer.toneMapping = NeutralToneMapping;
   const scene = new Scene();
+  // What picking draws in place of the scene: the same shapes, each in a colour
+  // that says what it is (see picking.js). The parts of the scene fill it.
+  const pickScene = new Scene();
 
   const steps = [];
   let camera = null;
@@ -53,6 +56,7 @@ export function createRenderer({ canvas, state }) {
   return {
     renderer,
     scene,
+    pickScene,
     invalidate,
     /** Run `step()` at the start of every frame, before drawing. */
     beforeDraw: (step) => steps.push(step),

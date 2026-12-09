@@ -8,7 +8,7 @@
 // whole area on the coarse patches, and on each detailed tile its own picture at
 // a metre a pixel. A picture is placed by the ground it covers, so a tile whose
 // samples start 2 m in from the kilometre line starts 2 pixels into its picture.
-import { BufferAttribute, BufferGeometry, Group, LinearFilter, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
+import { BufferAttribute, BufferGeometry, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { imageUv } from '../geo/grid.js';
 
@@ -154,14 +154,15 @@ const groundMaterial = (map) => new MeshStandardMaterial({ color: map ? '#ffffff
 /**
  * Adds the ground to `scene`, drawn from the coarse grid. `tiling` and `images`
  * are from geo/grid.js, and `anisotropy` is how far the graphics card may smooth
- * a picture seen at a low angle. Returns
+ * a picture seen at a low angle. The ground is also added to `pickScene`, in
+ * the colour that means nothing, so that it hides what lies behind it. Returns
  *
  *   show(kx, ky, grid, image)  draw a square from its tile's grid, with its picture
  *   hide(kx, ky)               go back to the coarse patch
  *   setOverview(pictures)      the picture of the whole area, { image, small }
  *   count()                    how many pictures are drawn, for measuring
  */
-export function createTerrainScene({ scene, frame, tiling, images, coarse, anisotropy = 1 }) {
+export function createTerrainScene({ scene, pickScene, frame, tiling, images, coarse, anisotropy = 1 }) {
   const size = images.size;
   const whole = images.overview.bounds;
   const material = groundMaterial(null);
@@ -198,6 +199,10 @@ export function createTerrainScene({ scene, frame, tiling, images, coarse, aniso
   coarseMesh.frustumCulled = false;
   coarseMesh.receiveShadow = true;
   group.add(coarseMesh);
+  const nothing = new MeshBasicMaterial({ color: '#000000', fog: false, toneMapped: false });
+  const coarseTwin = new Mesh(coarseMesh.geometry, [nothing, nothing]);
+  coarseTwin.frustumCulled = false;
+  pickScene.add(coarseTwin);
 
   function drawCoarse() {
     coarseMesh.geometry.clearGroups();
@@ -217,6 +222,7 @@ export function createTerrainScene({ scene, frame, tiling, images, coarse, aniso
     const square = squares.get(tiling.key(kx, ky));
     if (!square?.detail) return;
     group.remove(square.detail);
+    pickScene.remove(square.detail.userData.twin);
     square.detail.geometry.dispose();
     const { map } = square.detail.material;
     if (!materials.includes(square.detail.material)) {
@@ -238,8 +244,10 @@ export function createTerrainScene({ scene, frame, tiling, images, coarse, aniso
       const shared = square.plain ? beyond : material;
       square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns, bounds), image ? groundMaterial(textureOf(image, anisotropy)) : shared);
       square.detail.receiveShadow = true;
+      square.detail.userData.twin = new Mesh(square.detail.geometry, nothing);
       if (image) pictures++;
       group.add(square.detail);
+      pickScene.add(square.detail.userData.twin);
       drawCoarse();
     },
     hide,

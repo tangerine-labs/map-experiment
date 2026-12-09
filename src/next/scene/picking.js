@@ -1,18 +1,25 @@
-// Which building is under the pointer. The buildings are drawn once more, each
-// in a colour that says which it is, into a target of a single pixel: the one
-// under the pointer. Tiles the pointer is not over are culled before they are
-// drawn, so this costs a few draw calls and one pixel read, whatever is on screen.
+// What is under the pointer: a building, a tree or neither. The scene's twin,
+// the pick scene, is drawn into a target of a single pixel: the one under the
+// pointer. In it a building or a tree has a colour that says which it is, and
+// the ground the colour that means nothing, so what stands behind a rise in the
+// ground is not found through it. Tiles the pointer is not over are culled
+// before they are drawn, so this costs a few draw calls and one pixel read,
+// whatever is on screen.
 import { WebGLRenderTarget } from 'three';
+import { TREE_MARK } from './trees.js';
 
 const CLICK_SLACK = 4; // pixels the pointer may move between press and release of a click
 
+const same = (a, b) => a === b || (a && b && a.kind === b.kind && a.id === b.id);
+
 /**
- * Keeps `state.hover` (a building's id, or null) and calls `onSelect(hit)` on a
- * click, where `hit` is what the building scene's `resolve` gives, or null.
- * `buildings` is the building scene. Returns `at(x, y)`, the hit at a point of
- * the canvas in CSS pixels, and `lastTime()`, the milliseconds the last pick took.
+ * Keeps `state.hover` ({ kind, id } or null) and calls `onSelect(hit)` on a
+ * click. A hit is { kind: 'tree', id } with the tree's number, what the building
+ * scene's `resolve` gives for a building, or null. `buildings` is the building
+ * scene. Returns `at(x, y)`, the hit at a point of the canvas in CSS pixels, and
+ * `lastTime()`, the milliseconds the last pick took.
  */
-export function createPicking({ canvas, renderer, camera, buildings, state, onSelect }) {
+export function createPicking({ canvas, renderer, pickScene, camera, buildings, state, onSelect }) {
   const target = new WebGLRenderTarget(1, 1);
   const pixel = new Uint8Array(4);
   let took = 0;
@@ -23,11 +30,12 @@ export function createPicking({ canvas, renderer, camera, buildings, state, onSe
     camera.setViewOffset(width, height, Math.floor(x), Math.floor(y), 1, 1);
     renderer.setRenderTarget(target);
     renderer.clear();
-    renderer.render(buildings.pickScene, camera);
+    renderer.render(pickScene, camera);
     renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel);
     renderer.setRenderTarget(null);
     camera.clearViewOffset();
     took = performance.now() - started;
+    if (pixel[3] === TREE_MARK) return { kind: 'tree', id: pixel[0] + pixel[1] * 256 + pixel[2] * 65536 };
     return buildings.resolve(pixel);
   }
 
@@ -36,10 +44,10 @@ export function createPicking({ canvas, renderer, camera, buildings, state, onSe
     return [event.clientX - box.left, event.clientY - box.top];
   };
 
-  const setHover = (id) => {
-    if (id === state.get().hover) return;
-    canvas.style.cursor = id === null ? '' : 'pointer';
-    state.set({ hover: id });
+  const setHover = (hit) => {
+    if (same(hit, state.get().hover)) return;
+    canvas.style.cursor = hit === null ? '' : 'pointer';
+    state.set({ hover: hit && { kind: hit.kind, id: hit.id } });
   };
 
   // At most one pick per frame the browser shows, however often the pointer reports.
@@ -50,7 +58,7 @@ export function createPicking({ canvas, renderer, camera, buildings, state, onSe
     waiting = position(event);
     scheduled ||= requestAnimationFrame(() => {
       scheduled = 0;
-      setHover(at(...waiting)?.id ?? null);
+      setHover(at(...waiting));
     });
   });
   canvas.addEventListener('pointerleave', () => {

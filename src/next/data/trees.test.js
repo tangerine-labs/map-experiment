@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test, vi } from 'vitest';
 import { checkManifest } from './manifest.js';
-import { cellsOf, loadTrees, parseTrees } from './trees.js';
+import { cellsOf, describeTree, loadTrees, parseTrees } from './trees.js';
 
 // A small table laid out like the real one, but with fewer fields and with a
 // gap, to show that offsets are read from the index and nothing is assumed.
@@ -186,6 +186,21 @@ describe('the real table', () => {
     });
     expect(columns.profile.subarray(74603 * 72).every((value) => value === 0)).toBe(true);
     expect(table.tables.name[40]).toBe('Alnus spaethii, ikke navngivet på dansk');
+  });
+
+  test('says in plain values what is known of a tree', () => {
+    expect(describeTree(table, 31337)).toEqual({
+      name: 'Kejserlind',
+      species: table.tables.species[537],
+      genus: table.tables.genus[55],
+      kind: 'street',
+      place: 'Kvarteret ved Skt. Kjelds Plads',
+      planted: 2000,
+      height: expect.closeTo(2.3, 6),
+      crown: expect.closeTo(2, 6),
+    });
+    // The last tree is not in the lidar: its size is not a measurement.
+    expect(describeTree(table, 74603)).toMatchObject({ name: 'Alnus spaethii, ikke navngivet på dansk', kind: 'street', planted: 2026, height: null, crown: null });
   });
 
   test('every tree with a profile is measured, and no other', () => {

@@ -64,8 +64,9 @@ export function connectBuilding(panel, state) {
     if (selected === shown) return;
     shown = selected;
     // The details may still be on their way; the panel opens when they are here.
-    panel.hidden = !selected?.properties;
-    panel.replaceChildren(...(selected?.properties ? [close, ...buildingContent(selected.properties)] : []));
+    const properties = selected?.kind === 'building' ? selected.properties : null;
+    panel.hidden = !properties;
+    panel.replaceChildren(...(properties ? [close, ...buildingContent(properties)] : []));
   };
   state.subscribe(show);
   show(state.get());

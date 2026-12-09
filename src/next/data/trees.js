@@ -137,6 +137,30 @@ export function cellsOf(table, size) {
   }));
 }
 
+/**
+ * What is known of tree `i` of a parsed table, in plain values: its names and
+ * place as the municipality wrote them, the year it was planted, its kind
+ * ('street', 'park', 'private' or 'other'), and its height and crown width in
+ * metres. A value the register or the table does not have is null, and so are the height
+ * and the crown width of a tree the lidar does not show: those of its record
+ * are a placeholder, not a measurement.
+ */
+export function describeTree(table, i) {
+  const { columns: c, scale: s, tables } = table;
+  const text = (name) => (c[name] && tables[name]?.[c[name][i]]) ?? null;
+  const measured = (c.flags[i] & table.flags.lidar) !== 0;
+  return {
+    name: text('name'),
+    species: text('species'),
+    genus: text('genus'),
+    kind: text('kind'),
+    place: text('place'),
+    planted: c.planted?.[i] || null,
+    height: measured ? c.h[i] * s.h : null,
+    crown: measured ? 2 * c.crown_r[i] * s.crown_r : null,
+  };
+}
+
 async function fetchFile(url, as) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
