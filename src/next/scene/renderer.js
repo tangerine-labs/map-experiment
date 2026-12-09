@@ -1,0 +1,63 @@
+// The WebGL renderer and the scene it draws. A frame is drawn only when
+// something asks for one with invalidate(): while nothing changes, nothing runs.
+import { ACESFilmicToneMapping, Scene, WebGLRenderer } from 'three';
+
+const MAX_PIXEL_RATIO = 2;
+
+/**
+ * `canvas` is the element to draw on; its size on the page is left to the
+ * stylesheet and followed here. The size goes into `state.viewport`.
+ */
+export function createRenderer({ canvas, state }) {
+  const renderer = new WebGLRenderer({ canvas, antialias: true });
+  renderer.toneMapping = ACESFilmicToneMapping;
+  const scene = new Scene();
+
+  const steps = [];
+  let camera = null;
+  let pending = 0;
+  let frames = 0;
+
+  function draw() {
+    cancelAnimationFrame(pending);
+    pending = 0;
+    for (const step of steps) step();
+    renderer.render(scene, camera);
+    frames++;
+  }
+
+  function invalidate() {
+    if (camera && !pending) pending = requestAnimationFrame(draw);
+  }
+
+  let size = '';
+  function resize() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const ratio = Math.min(globalThis.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    if (!width || !height || size === `${width} ${height} ${ratio}`) return;
+    size = `${width} ${height} ${ratio}`;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+    state.set({ viewport: { width, height } });
+    // Resizing clears the canvas, so draw before the browser paints it.
+    if (camera) draw();
+  }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  return {
+    renderer,
+    scene,
+    invalidate,
+    /** Run `step()` at the start of every frame, before drawing. */
+    beforeDraw: (step) => steps.push(step),
+    /** Set the camera to draw from. Nothing is drawn before this. */
+    setCamera(value) {
+      camera = value;
+      invalidate();
+    },
+    /** How many frames have been drawn. */
+    frames: () => frames,
+  };
+}

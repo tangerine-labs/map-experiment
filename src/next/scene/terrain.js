@@ -1,0 +1,169 @@
+// Draws the ground. Every square kilometre is a patch from the coarse grid until
+// its full-detail tile arrives, which then takes the patch's place. Each patch
+// has a skirt hanging from its edge, which closes the cracks where a detailed
+// patch meets a coarse one. Beyond the last patch the ground goes on flat at
+// sea level, where the terrain data has been eased down to.
+import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+
+const GROUND_COLOUR = '#c8cdbf';
+const SKIRT = 20; // metres the skirt hangs down
+const FLAT_REACH = 500000; // metres of flat ground beyond the terrain, out past the haze
+
+const indexCache = new Map();
+
+// Triangles for a grid of n x n vertices followed by the 4(n - 1) skirt vertices
+// under its rim. The same for every patch of a size, so worked out once.
+function indices(n) {
+  if (indexCache.has(n)) return indexCache.get(n);
+  const rim = rimOf(n);
+  const total = n * n + rim.length;
+  const index = new (total > 65535 ? Uint32Array : Uint16Array)(((n - 1) * (n - 1) + rim.length) * 6);
+  let at = 0;
+  for (let r = 0; r < n - 1; r++) {
+    for (let c = 0; c < n - 1; c++) {
+      const a = r * n + c;
+      index.set([a, a + n, a + 1, a + n, a + n + 1, a + 1], at);
+      at += 6;
+    }
+  }
+  rim.forEach((vertex, k) => {
+    const next = (k + 1) % rim.length;
+    index.set([vertex, rim[next], n * n + k, rim[next], n * n + next, n * n + k], at);
+    at += 6;
+  });
+  indexCache.set(n, index);
+  return index;
+}
+
+// The vertices along the edge of the grid, clockwise seen from above.
+function rimOf(n) {
+  const rim = [];
+  for (let c = 0; c < n - 1; c++) rim.push(c);
+  for (let r = 0; r < n - 1; r++) rim.push(r * n + n - 1);
+  for (let c = n - 1; c > 0; c--) rim.push((n - 1) * n + c);
+  for (let r = n - 1; r > 0; r--) rim.push(r * n);
+  return rim;
+}
+
+/**
+ * Geometry for n x n samples of `grid`, starting at `row`, `column`. The slope
+ * at the rim is taken from the grid's samples beyond the window where it has
+ * them, so patches cut from one grid are lit alike where they meet.
+ */
+function patchGeometry(grid, frame, row, column, n) {
+  const { heights, columns, rows, spacing, unit } = grid;
+  const rim = rimOf(n);
+  const position = new Float32Array((n * n + rim.length) * 3);
+  const normal = new Float32Array(position.length);
+  for (let r = 0; r < n; r++) {
+    const R = row + r;
+    const north = Math.max(R - 1, 0);
+    const south = Math.min(R + 1, rows - 1);
+    for (let c = 0; c < n; c++) {
+      const C = column + c;
+      const west = Math.max(C - 1, 0);
+      const east = Math.min(C + 1, columns - 1);
+      const [x, z] = frame.toLocal(grid.west + C * spacing, grid.north - R * spacing);
+      const eastward = ((heights[R * columns + east] - heights[R * columns + west]) * unit) / ((east - west) * spacing);
+      const northward = ((heights[north * columns + C] - heights[south * columns + C]) * unit) / ((south - north) * spacing);
+      const length = Math.hypot(eastward, 1, northward);
+      const at = (r * n + c) * 3;
+      position[at] = x;
+      position[at + 1] = heights[R * columns + C] * unit;
+      position[at + 2] = z;
+      normal[at] = -eastward / length;
+      normal[at + 1] = 1 / length;
+      normal[at + 2] = northward / length;
+    }
+  }
+  rim.forEach((vertex, k) => {
+    const from = vertex * 3;
+    const to = (n * n + k) * 3;
+    position.set(position.subarray(from, from + 3), to);
+    position[to + 1] -= SKIRT;
+    // Lit like the rim it hangs from, so it does not show as a dark line.
+    normal.set(normal.subarray(from, from + 3), to);
+  });
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  geometry.setIndex(new BufferAttribute(indices(n), 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+// Flat ground at sea level around the box [west, south, east, north]: a square
+// frame, 8 triangles.
+function surroundGeometry(frame, [west, south, east, north]) {
+  const xs = [west - FLAT_REACH, west, east, east + FLAT_REACH];
+  const ns = [north + FLAT_REACH, north, south, south - FLAT_REACH];
+  const position = [];
+  for (const n of ns) {
+    for (const e of xs) {
+      const [x, z] = frame.toLocal(e, n);
+      position.push(x, 0, z);
+    }
+  }
+  const index = [];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      if (r === 1 && c === 1) continue;
+      const a = r * 4 + c;
+      index.push(a, a + 4, a + 1, a + 4, a + 5, a + 1);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(16 * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+/**
+ * Adds the ground to `scene`, drawn from the coarse grid. `tiling` is from
+ * geo/grid.js. Returns `show(kx, ky, grid)` to draw a square from its tile's
+ * grid, and `hide(kx, ky)` to go back to the coarse patch.
+ */
+export function createTerrainScene({ scene, frame, tiling, coarse }) {
+  const material = new MeshStandardMaterial({ color: GROUND_COLOUR, roughness: 1, metalness: 0 });
+  const group = new Group();
+  scene.add(group);
+
+  const south = coarse.north - (coarse.rows - 1) * coarse.spacing;
+  const east = coarse.west + (coarse.columns - 1) * coarse.spacing;
+  const surround = new Mesh(surroundGeometry(frame, [coarse.west, south, east, coarse.north]), material);
+  surround.frustumCulled = false;
+  group.add(surround);
+
+  const squares = new Map(); // key -> { coarse: Mesh, detail: Mesh or null }
+  for (const [kx, ky] of tiling.squares) {
+    const [w, , e, n] = tiling.bounds(kx, ky);
+    const samples = Math.round((e - w) / coarse.spacing) + 1;
+    const row = Math.round((coarse.north - n) / coarse.spacing);
+    const column = Math.round((w - coarse.west) / coarse.spacing);
+    const mesh = new Mesh(patchGeometry(coarse, frame, row, column, samples), material);
+    group.add(mesh);
+    squares.set(tiling.key(kx, ky), { coarse: mesh, detail: null });
+  }
+
+  function hide(kx, ky) {
+    const square = squares.get(tiling.key(kx, ky));
+    if (!square?.detail) return;
+    group.remove(square.detail);
+    square.detail.geometry.dispose();
+    square.detail = null;
+    square.coarse.visible = true;
+  }
+
+  return {
+    show(kx, ky, grid) {
+      hide(kx, ky);
+      const square = squares.get(tiling.key(kx, ky));
+      square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns), material);
+      square.coarse.visible = false;
+      group.add(square.detail);
+    },
+    hide,
+  };
+}

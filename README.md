@@ -17,6 +17,29 @@ npm run dev      # http://localhost:5173
 
 The built tiles are in the repository, so the viewer runs without any of the data steps below.
 
+## The three.js viewer
+
+A second viewer is being built at `/next.html`, drawn with [three.js](https://threejs.org) alone:
+no map library and no basemap from elsewhere. So far it shows the ground under a computed sky. It
+reads and writes the same URL hash as the viewer above, so a link opens the same view in either.
+
+It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
+area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
+here; the compass and the bearing in the URL are true, and the geometry is left on the grid.
+
+| Folder | Holds |
+| --- | --- |
+| `src/next/app.js` | Wiring only |
+| `src/next/state.js` | The one store that the scene and the interface share |
+| `src/next/geo/` | Projection, tile grid, zoom and URL hash: pure functions, with tests |
+| `src/next/data/` | Loading the manifest and the terrain's height tiles; height lookup |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, compass, scale, URL hash. Never imports three |
+
+```sh
+npm test         # unit tests
+```
+
 ## Data
 
 | Part | Source | Licence |
@@ -119,4 +142,5 @@ npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; 
 | `scripts/build_mesh.py` | Picks the buildings to draw from the city model and writes their meshes to `public/tiles/mesh/` |
 | `scripts/build_tiles.py` | Writes vector tiles to `public/tiles/`: buildings for zooms 11 to 14, roof parts for zoom 15; the viewer overzooms from there |
 | `scripts/build_terrain.py` | Downloads the terrain model at 2 m, levels the ground under the buildings and writes elevation tiles for zooms 10 to 14 to `public/tiles/terrain/` |
+| `scripts/build_heights.py` | Writes the same terrain, not levelled, as height grids in UTM for the three.js viewer: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and `public/data/manifest.json` |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |
