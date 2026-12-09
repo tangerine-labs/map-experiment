@@ -13,10 +13,13 @@ buildings.parquet, roof_shapes.parquet and mesh_buildings.parquet:
     ranges in the .json are the runs found in the mesh
   - no triangle is without area and no tile or building is without triangles
   - coordinates lie in the map area and heights between the ground and the sky
+  - a building's ground level is the height of the viewer's terrain under it
+    (public/data/terrain/), and the terrain is level along its outline
   - a building drawn from its footprint stands on its ground level, reaches the height
     the data gives it, faces outwards (it encloses a positive volume) and, where it
     is a flat block, has the volume of its footprint times its height
-  - the values in the .json are those of buildings.parquet
+  - the values in the .json are those of buildings.parquet, a coarse tile has the
+    columns it should, and its buildings are in the order of their detail tiles
 
 Buildings drawn from the city model are not closed solids, so for them the base, the
 top and the facing are reported, not required.
@@ -37,9 +40,11 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from build_building_tiles import COARSE_MIN_AREA, COARSE_SIMPLIFY, LEVELS, OUT, ROOF
+from build_building_tiles import COARSE_COLUMNS, COARSE_MIN_AREA, COARSE_SIMPLIFY, LEVELS, OUT, ROOF
 from common import AREA_UTM, DERIVED
 from glb import read_glb
+from ground import ground_level
+from manifest import read_manifest
 
 HIGHEST = 330  # metres above its ground that a building can reach (build_mesh.py cuts at 320)
 EDGE = 1000  # metres outside the map area that a building may reach
@@ -60,9 +65,14 @@ const validator = require(path.join(process.env.PATH.split(path.delimiter)[0], '
 """
 
 
-def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: np.ndarray, from_model: np.ndarray, top: np.ndarray, problems: list) -> list:
-    """Check one level's tiles; returns the paths of its meshes."""
+def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: np.ndarray, from_model: np.ndarray, top: np.ndarray, ground_of: np.ndarray, problems: list) -> list:
+    """Check one level's tiles; returns the paths of its meshes.
+
+    `ground_of` is each building's ground level by id: the detail level, which states
+    it, fills it in, and the coarse level is checked against it.
+    """
     size = LEVELS[name]["size"]
+    across = size // LEVELS["detail"]["size"]
     centre = shapely.get_coordinates(shapely.centroid(buildings.geometry.values))
     area = shapely.area(buildings.geometry.values if name == "detail" else shapely.simplify(buildings.geometry.values, COARSE_SIMPLIFY))
     height = buildings["h"].values
@@ -102,8 +112,17 @@ def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: n
         if len(ids) == 0 or len(triangles) == 0 or listed["buildings"] != len(ids) or listed["tile"] != [east, north]:
             problem(tile, "empty, or its list does not describe it")
             continue
-        if any(len(values) != len(ids) for key, values in listed.items() if key not in ("tile", "size", "buildings", "vertexStart", "indexStart")):
+        if any(len(values) != len(ids) for key, values in listed.items() if key not in ("tile", "size", "buildings", "vertexStart", "indexStart", "parts")):
             problem(tile, "a column is not as long as the list of buildings")
+        if name == "coarse":
+            if set(listed) != {"tile", "size", "buildings", "vertexStart", "indexStart", "parts", *COARSE_COLUMNS}:
+                problem(tile, "does not have the columns of a coarse tile")
+            # Buildings are numbered by the detail tile they are in.
+            part = ((centre[ids] - (east, north)) // LEVELS["detail"]["size"]).astype(np.int64) @ (1, across)
+            if (np.diff(part) < 0).any() or listed.get("parts") != np.searchsorted(part, np.arange(across * across + 1)).tolist():
+                problem(tile, "its buildings are not in the order of their detail tiles, or parts does not say where each begins")
+        else:
+            ground_of[ids] = listed["g"]
         if ((np.floor(centre[ids] / size) * size) != (east, north)).any():
             problem(tile, "holds a building whose centre is in another tile")
         if east % size or north % size or (east - AREA_UTM[0]) % size or (north - AREA_UTM[1]) % size:
@@ -142,7 +161,10 @@ def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: n
         if low[0] < AREA_UTM[0] - EDGE or low[1] < AREA_UTM[1] - EDGE or high[0] > AREA_UTM[2] + EDGE or high[1] > AREA_UTM[3] + EDGE:
             problem(tile, "reaches outside the map area")
 
-        ground = np.array(listed["g"])
+        ground = ground_of[ids]
+        if np.isnan(ground).any():
+            problem(tile, "holds a building that the detail level gives no ground level")
+            continue
         foot = np.minimum.reduceat(metres[:, 2], vertex_start[:-1]) - ground
         roof_top = np.maximum.reduceat(metres[:, 2], vertex_start[:-1]) - ground
         if foot.min() < -0.011 or roof_top.max() > HIGHEST or ground.min() < -10 or ground.max() > 60:
@@ -157,7 +179,7 @@ def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: n
         roof_down = np.bincount(of_triangle, is_roof & (normal[:, 2] <= 0), len(ids))
 
         drawn_from_model = from_model[ids] if name == "detail" else np.zeros(len(ids), dtype=bool)
-        if listed["src"] != [0 if m else 1 for m in from_model[ids]]:
+        if "src" in listed and listed["src"] != [0 if m else 1 for m in from_model[ids]]:
             problem(tile, "src disagrees with mesh_buildings.parquet")
         plain = ~drawn_from_model
         expected_top = np.where(np.isnan(top[ids]) | (name == "coarse"), height[ids], top[ids])
@@ -184,11 +206,13 @@ def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: n
 
         # The values the viewer shows are those of buildings.parquet.
         rows = buildings.iloc[ids]
-        for column, source in {"h": "h", "year": "year", "area": "area", "db": "noise", "save": "save", "floors": "floors"}.items():
+        for column, source in {"h": "h", "year": "year", "area": "area", "db": "noise", "save": "save", "floors": "floors", "wall": "wall", "roofing": "roofing"}.items():
+            if column not in listed:
+                continue
             stated = np.array([np.nan if v is None else v for v in listed[column]], dtype=float)
             if not np.array_equal(stated, rows[source].values.astype(float), equal_nan=True):
                 problem(tile, f"column {column} is not what buildings.parquet has")
-        if listed["osm"] != rows["osm_id"].tolist():
+        if "osm" in listed and listed["osm"] != rows["osm_id"].tolist():
             problem(tile, "column osm is not what buildings.parquet has")
 
     seen = np.concatenate(seen) if seen else np.empty(0, int)
@@ -218,6 +242,41 @@ def check_level(name: str, level: dict, buildings: gpd.GeoDataFrame, expected: n
             f"median {np.median(error):+.2f} m, 5th to 95th percentile {np.percentile(error, 5):+.1f} to {np.percentile(error, 95):+.1f} m"
         )
     return paths
+
+
+def check_ground(buildings: gpd.GeoDataFrame, ground_of: np.ndarray, problems: list) -> None:
+    """Each building's ground level against the terrain the viewer draws."""
+    if np.isnan(ground_of).any():
+        problems.append(f"ground: {np.isnan(ground_of).sum()} buildings have no ground level")
+        return
+    footprints = shapely.make_valid(buildings.geometry.values)
+    within = shapely.get_coordinates(shapely.point_on_surface(footprints))
+    off = np.abs(ground_level(within[:, 0], within[:, 1]) - ground_of)
+    if (off > 0.051).any():
+        problems.append(f"ground: {(off > 0.051).sum()} buildings do not stand at the height of the terrain under them, such as {np.flatnonzero(off > 0.051)[:5].tolist()}")
+    # Along the outline, where the walls come down. The terrain is level there unless
+    # another building's ground takes over: a smaller one standing in or against this one.
+    points, owner = shapely.get_coordinates(footprints, return_index=True)
+    gap = ground_level(points[:, 0], points[:, 1]) - ground_of[owner]
+    worst = np.zeros(len(buildings))
+    np.maximum.at(worst, owner, np.abs(gap))
+    print(
+        f"ground: every building's level is the terrain's under it to {off.max():.2f} m; along the outlines the terrain is within 0.1 m of it at "
+        f"{(np.abs(gap) <= 0.1).mean():.1%} of the corners and within 0.5 m at {(np.abs(gap) <= 0.5).mean():.1%}; "
+        f"{(worst > 0.5).sum()} buildings ({(worst > 0.5).mean():.1%}) have a corner more than 0.5 m off, {(worst > 1.5).sum()} more than 1.5 m"
+    )
+
+
+def check_manifest(index: dict, problems: list) -> None:
+    """The manifest's entry lists the tiles of index.json."""
+    entry = read_manifest().get("buildings")
+    if not entry:
+        problems.append("manifest.json: no buildings entry")
+        return
+    for name, level in index["levels"].items():
+        stated = entry["levels"].get(name, {})
+        if stated.get("tiles") != [row[:2] for row in level["tiles"]] or stated.get("size") != level["tileSize"] or stated.get("mesh") != "buildings/" + level["mesh"]:
+            problems.append(f"manifest.json: the {name} level is not that of index.json")
 
 
 def validate(paths: list, problems: list) -> None:
@@ -250,8 +309,11 @@ def main() -> None:
     problems: list[str] = []
     if index["buildings"] != len(buildings) or index["crs"] != "EPSG:25832":
         problems.append("index.json: wrong number of buildings or frame")
-    paths = check_level("detail", index["levels"]["detail"], buildings, everything, from_model, top, problems)
-    paths += check_level("coarse", index["levels"]["coarse"], buildings, everything[buildings["area"].values >= COARSE_MIN_AREA], from_model, top, problems)
+    ground_of = np.full(len(buildings), np.nan)
+    paths = check_level("detail", index["levels"]["detail"], buildings, everything, from_model, top, ground_of, problems)
+    paths += check_level("coarse", index["levels"]["coarse"], buildings, everything[buildings["area"].values >= COARSE_MIN_AREA], from_model, top, ground_of, problems)
+    check_ground(buildings, ground_of, problems)
+    check_manifest(index, problems)
     on_disk = {path for path in OUT.rglob("*") if path.is_file()}
     stated = {OUT / "index.json"} | set(paths) | {path.with_suffix(".json") for path in paths}
     if on_disk != stated:

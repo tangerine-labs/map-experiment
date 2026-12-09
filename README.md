@@ -142,5 +142,7 @@ npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; 
 | `scripts/build_mesh.py` | Picks the buildings to draw from the city model and writes their meshes to `public/tiles/mesh/` |
 | `scripts/build_tiles.py` | Writes vector tiles to `public/tiles/`: buildings for zooms 11 to 14, roof parts for zoom 15; the viewer overzooms from there |
 | `scripts/build_terrain.py` | Downloads the terrain model at 2 m, levels the ground under the buildings and writes elevation tiles for zooms 10 to 14 to `public/tiles/terrain/` |
-| `scripts/build_heights.py` | Writes the same terrain, not levelled, as height grids in UTM for the three.js viewer: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and `public/data/manifest.json` |
+| `scripts/build_heights.py` | Writes the same terrain, levelled under the buildings on its own grid, as height grids in UTM for the three.js viewer: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and the terrain's entry in `public/data/manifest.json` |
+| `scripts/build_building_tiles.py` | Writes every building as triangles for the three.js viewer, standing on the ground of those height grids: binary glTF tiles with a list of their buildings in `public/data/buildings/`, and the buildings' entry in the manifest |
+| `scripts/check_building_tiles.py` | Checks those tiles against the data they were built from (`--validator` also runs the Khronos glTF validator) |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |

@@ -17,37 +17,42 @@ Nothing is drawn that is not in the data: no windows, no facades.
 
 Coordinates are ETRS89 / UTM 32N (EPSG:25832) in metres, x east, y north, z up, and
 heights are metres above sea level (DVR90). A building stands on the level ground the
-terrain tiles have under it (build_terrain.py): its measured heights, which are above
-its own ground, are added to that level, so walls reach the ground the viewer draws.
+viewer's height grids have under it (build_heights.py, read back through ground.py):
+its measured heights, which are above its own ground, are added to that level, so
+walls reach the ground the viewer draws.
 
 Tiles are squares on the grid of the elevation model (AREA_UTM in common.py), at two
 levels: "detail", 500 m, with the geometry above, and "coarse", 2 km, where each
 building of at least COARSE_MIN_AREA is one block, its footprint up to its height. A
 tile is named by its south-west corner in whole metres, {level}/{east}_{north}. A
 building is never cut: it belongs whole to the tile its footprint's centre is in, and
-can reach beyond that tile's edge.
+can reach beyond that tile's edge. In a coarse tile the buildings are in the order of
+the detail tiles they are in, so the viewer can leave out those of one detail tile, as
+one run of triangles, once it has that tile.
 
 Inputs:
   data/raw/citymodel/faces.npz       (scripts/fetch_citymodel.py)
   data/derived/buildings.parquet     (scripts/build_buildings.py)
   data/derived/roof_shapes.parquet   (scripts/build_roof_shapes.py)
   data/derived/roof_methods.parquet
-  public/tiles/terrain/              (scripts/build_terrain.py)
+  public/data/terrain/               (scripts/build_heights.py)
 
 Outputs, in public/data/buildings/:
   {level}/{east}_{north}.glb   the triangles of one tile, as binary glTF (scripts/glb.py)
   {level}/{east}_{north}.json  its buildings, in the order the mesh numbers them
   index.json                   the frame, the two levels and their tiles, and what the
                                attributes and columns mean
+and the "buildings" entry of public/data/manifest.json: what the viewer needs to find
+the tiles.
 
 A .glb has one node with one mesh of one primitive: indexed triangles, wound
-anticlockwise seen from outside, with three vertex attributes and nothing else.
+anticlockwise seen from outside, with two vertex attributes and nothing else.
   POSITION   int16 x, y, z (KHR_mesh_quantization). The node's scale is the size of
              one unit in metres and its translation is where the tile's zero lies,
              measured from the tile's south-west corner at sea level. So a corner is at
              (east, north, 0) + translation + scale * POSITION.
-  _BUILDING  uint16: the building, as its place in the tile's .json
-  _KIND      uint8: 0 wall, 1 roof
+  _BUILDING  uint16 x 2: the building, as its place in the tile's .json, and the
+             kind of face: 0 wall, 1 roof
 Vertices and triangles are sorted by building, so each building is one run of both.
 
 A .json has one list per column, each with one value per building (null if unknown):
@@ -64,6 +69,13 @@ A .json has one list per column, each with one value per building (null if unkno
   h, h50, hmax, est, area, osm, year, use, floors, save, dw, db, dbn, listed, green,
   name, architect
                as in the old building tiles (scripts/build_tiles.py); heights are above g
+  wall, roofing
+               BBR's material codes for the outer walls and the roof covering
+A coarse tile's .json has only id, the two ranges and the columns the viewer colours
+by (COARSE_COLUMNS), and
+  parts        one entry more than there are detail tiles in a coarse one: the
+               buildings parts[k] up to parts[k + 1] are those of detail tile k, counted
+               eastwards then northwards from the coarse tile's south-west corner
 
 Run with:  uv run scripts/build_building_tiles.py
 """
@@ -76,13 +88,14 @@ import geopandas as gpd
 import mapbox_earcut
 import numpy as np
 import pandas as pd
-import pyproj
 import shapely
 from shapely.geometry.polygon import orient
 
-from build_mesh import heights_above_ground, model_faces, terrain_level
+from build_mesh import heights_above_ground, model_faces
 from common import AREA_UTM, DERIVED, RAW, ROOT
 from glb import LIMIT, write_glb
+from ground import ground_level
+from manifest import write_entry
 
 OUT = ROOT / "public" / "data" / "buildings"
 # Per level: the side of a tile and the size of one position unit across the ground,
@@ -101,10 +114,13 @@ SOURCES = ["model", "footprint"]
 ROOF_TREATMENTS = ["model", "flat", "inset", "measured"]
 
 # Column -> column of buildings.parquet, by how the value is written. As in build_tiles.py.
-INTEGERS = {"area": "area", "year": "year", "use": "use", "floors": "floors", "save": "save", "dw": "dwellings"}
+INTEGERS = {"area": "area", "year": "year", "use": "use", "floors": "floors", "save": "save", "dw": "dwellings", "wall": "wall", "roofing": "roofing"}
 DECIMALS = {"h": "h", "db": "noise", "dbn": "noise_night"}
 FLAGS = {"listed": "listed", "green": "green"}
 TEXTS = {"osm": "osm_id", "name": "name", "architect": "architect"}
+# What a coarse tile says about its buildings: what the viewer colours them by. The
+# rest is in the detail tile a building is in.
+COARSE_COLUMNS = ["id", "rm", "h", "year", "save", "db", "listed", "green", "wall", "roofing"]
 
 
 def face_outward(triangles: np.ndarray, is_wall: np.ndarray) -> np.ndarray:
@@ -290,6 +306,8 @@ def columns(buildings: gpd.GeoDataFrame, accepted: np.ndarray, ground: np.ndarra
 def write_level(name: str, triangles: np.ndarray, owner: np.ndarray, kind: np.ndarray, expected: np.ndarray, centre: np.ndarray, values: dict) -> dict:
     """Cut one level into tiles and write them; returns its entry for index.json."""
     size, step = LEVELS[name]["size"], LEVELS[name]["step"]
+    part_size = LEVELS["detail"]["size"]
+    across = size // part_size  # detail tiles along one side of a tile of this level
     scale = np.array([step, step, HEIGHT_STEP])
     missing = np.setdiff1d(expected, owner)
     if len(missing):
@@ -305,6 +323,12 @@ def write_level(name: str, triangles: np.ndarray, owner: np.ndarray, kind: np.nd
         east, north = (int(v) for v in tile_of[start])
         label = f"{name}/{east}_{north}"
         ids, local = np.unique(owner[start:end], return_inverse=True)
+        # Number the buildings by the detail tile they are in, then by id.
+        part = ((centre[ids] - (east, north)) // part_size).astype(np.int64) @ (1, across)
+        order_in_tile = np.lexsort((ids, part))
+        place = np.empty(len(ids), np.int64)
+        place[order_in_tile] = np.arange(len(ids))
+        ids, part, local = ids[order_in_tile], part[order_in_tile], place[local]
         metres = triangles[start:end] - (east, north, 0)
         low, high = metres.min(axis=(0, 1)), metres.max(axis=(0, 1))
         translation = np.rint((low + high) / 2 / scale) * scale
@@ -325,6 +349,7 @@ def write_level(name: str, triangles: np.ndarray, owner: np.ndarray, kind: np.nd
         index = index[np.cross(b - a, c - a).any(axis=1)]
         used = np.unique(index)
         vertices, index = vertices[used], np.searchsorted(used, index)
+        index = index[np.argsort(vertices[index[:, 0], 0], kind="stable")]
         of_triangle = vertices[index[:, 0], 0]
         count = np.arange(len(ids) + 1)
         vertex_start, index_start = np.searchsorted(vertices[:, 0], count), 3 * np.searchsorted(of_triangle, count)
@@ -333,6 +358,8 @@ def write_level(name: str, triangles: np.ndarray, owner: np.ndarray, kind: np.nd
 
         glb_bytes = write_glb(OUT / f"{label}.glb", vertices[:, 2:], vertices[:, 0], vertices[:, 1], index, scale, translation, label)
         sidecar = {"tile": [east, north], "size": size, "buildings": len(ids), "vertexStart": vertex_start.tolist(), "indexStart": index_start.tolist()}
+        if across > 1:
+            sidecar["parts"] = np.searchsorted(part, np.arange(across * across + 1)).tolist()
         sidecar |= {column: [column_values[i] for i in ids] for column, column_values in values.items()}
         text = json.dumps(sidecar, separators=(",", ":"), ensure_ascii=False).encode()
         (OUT / f"{label}.json").write_bytes(text)
@@ -360,10 +387,9 @@ def main() -> None:
     footprints = shapely.make_valid(buildings.geometry.values)
     everything = np.arange(len(buildings))
 
-    # The level ground under each building, as build_mesh.py reads it for its meshes.
-    to_mercator = pyproj.Transformer.from_crs(25832, 3857, always_xy=True)
+    # The level ground under each building, from the height grids the viewer draws.
     within = shapely.get_coordinates(shapely.point_on_surface(footprints))
-    ground = np.round(terrain_level(*to_mercator.transform(within[:, 0], within[:, 1])), 1)
+    ground = np.round(ground_level(within[:, 0], within[:, 1]), 1)
 
     check, triangles, owner, is_wall, model_ground = model_faces(buildings, np.load(RAW / "citymodel" / "faces.npz"))
     accepted = check.index[check["agrees"]].values
@@ -405,8 +431,8 @@ def main() -> None:
         values,
     )
     detail["sources"] = {"model": len(accepted), "footprint": len(buildings) - len(accepted)}
-    coarse_level = write_level("coarse", *coarse.arrays(), everything[large], centre, values)
-    coarse_level |= {"minArea": COARSE_MIN_AREA, "simplified": COARSE_SIMPLIFY}
+    coarse_level = write_level("coarse", *coarse.arrays(), everything[large], centre, {column: values[column] for column in COARSE_COLUMNS})
+    coarse_level |= {"minArea": COARSE_MIN_AREA, "simplified": COARSE_SIMPLIFY, "columns": ["vertexStart", "indexStart", "parts", *COARSE_COLUMNS]}
 
     index = {
         "crs": "EPSG:25832",
@@ -418,13 +444,13 @@ def main() -> None:
         "winding": "anticlockwise seen from outside",
         "attributes": {
             "POSITION": "int16 VEC3",
-            "_BUILDING": "uint16: the building's place in the tile's .json",
-            "_KIND": {"type": "uint8", "values": ["wall", "roof"]},
+            "_BUILDING": {"type": "uint16 VEC2", "components": ["the building's place in the tile's .json", "the kind of face"], "kinds": ["wall", "roof"]},
         },
         "columns": {
             "id": "row in buildings.parquet, the id the old tiles use",
             "vertexStart": "building k has vertices vertexStart[k] up to vertexStart[k + 1]",
             "indexStart": "building k has indices indexStart[k] up to indexStart[k + 1], three per triangle",
+            "parts": "coarse only: buildings parts[k] up to parts[k + 1] are in detail tile k of the coarse tile, counted eastwards then northwards from its south-west corner",
             "src": {"meaning": "what the detail level draws the building from", "values": SOURCES},
             "rm": {"meaning": "roof treatment; null if the building never had roof parts", "values": ROOF_TREATMENTS},
             "g": "ground level under the building, metres above sea level; the heights below are above it",
@@ -445,11 +471,30 @@ def main() -> None:
             "green": "1 if it has a green roof",
             "name": "name",
             "architect": "architect",
+            "wall": "BBR code of the outer walls' material (byg032)",
+            "roofing": "BBR code of the roof covering (byg033)",
         },
         "buildings": len(buildings),
         "levels": {"detail": detail, "coarse": coarse_level},
     }
     (OUT / "index.json").write_text(json.dumps(index, separators=(",", ":")) + "\n")
+    # What the viewer needs to find the tiles; the rest it reads from the tiles themselves.
+    write_entry(
+        "buildings",
+        {
+            "index": "buildings/index.json",
+            "kinds": ["wall", "roof"],
+            "levels": {
+                name: {
+                    "size": level["tileSize"],
+                    "mesh": "buildings/" + level["mesh"],
+                    "list": "buildings/" + level["list"],
+                    "tiles": [row[:2] for row in level["tiles"]],
+                }
+                for name, level in index["levels"].items()
+            },
+        },
+    )
     print(f"done in {time.time() - started:.0f} s")
 
 

@@ -3,10 +3,12 @@
 A file holds one mesh with one primitive. Positions are whole numbers (int16, the
 KHR_mesh_quantization extension) and the node's scale and translation turn them into
 metres. Each vertex also says which building it belongs to and what kind of face it is
-on. There are no normals, texture coordinates or materials.
+on, as the two numbers of one attribute. There are no normals, texture coordinates or
+materials.
 
 glTF wants each vertex attribute to start on a multiple of four bytes, so in the file a
-position takes 8 bytes and the two other attributes 4 bytes each; the padding is zeros.
+position takes 8 bytes, the last two being zeros, and the other attribute 4: 12 bytes
+per vertex.
 """
 
 import json
@@ -16,7 +18,7 @@ import numpy as np
 
 BYTE, SHORT, USHORT, UINT = 5121, 5122, 5123, 5125  # glTF's names for uint8, int16, uint16, uint32
 DTYPES = {BYTE: "<u1", SHORT: "<i2", USHORT: "<u2", UINT: "<u4"}
-COMPONENTS = {"SCALAR": 1, "VEC3": 3}
+COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}
 VERTICES, INDICES = 34962, 34963  # what a buffer view is for
 LIMIT = 32767  # the largest int16
 
@@ -40,22 +42,20 @@ def write_glb(path, positions, building, kind, triangles, scale, translation, na
     count = len(positions)
     if count == 0 or len(triangles) == 0:
         raise ValueError(f"{name}: nothing to write")
-    if np.abs(positions).max() > LIMIT or building.max() > 65535 or kind.max() > 255:
+    if np.abs(positions).max() > LIMIT or building.max() > 65535 or kind.max() > 65535:
         raise ValueError(f"{name}: a value does not fit its type")
     wide = count > 65535
     parts = [
         padded(positions, "<i2", 8),
-        padded(building, "<u2", 4),
-        padded(kind, "<u1", 4),
+        padded(np.column_stack([building, kind]), "<u2", 4),
         triangles.astype("<u4" if wide else "<u2").tobytes(),
     ]
-    parts[3] += b"\0" * (-len(parts[3]) % 4)
+    parts[2] += b"\0" * (-len(parts[2]) % 4)
     offsets = np.cumsum([0] + [len(part) for part in parts])
     views = [
         {"buffer": 0, "byteOffset": int(offsets[0]), "byteLength": len(parts[0]), "byteStride": 8, "target": VERTICES},
         {"buffer": 0, "byteOffset": int(offsets[1]), "byteLength": len(parts[1]), "byteStride": 4, "target": VERTICES},
-        {"buffer": 0, "byteOffset": int(offsets[2]), "byteLength": len(parts[2]), "byteStride": 4, "target": VERTICES},
-        {"buffer": 0, "byteOffset": int(offsets[3]), "byteLength": triangles.size * (4 if wide else 2), "target": INDICES},
+        {"buffer": 0, "byteOffset": int(offsets[2]), "byteLength": triangles.size * (4 if wide else 2), "target": INDICES},
     ]
     accessors = [
         {
@@ -66,9 +66,8 @@ def write_glb(path, positions, building, kind, triangles, scale, translation, na
             "min": [int(v) for v in positions.min(axis=0)],
             "max": [int(v) for v in positions.max(axis=0)],
         },
-        {"bufferView": 1, "componentType": USHORT, "count": count, "type": "SCALAR"},
-        {"bufferView": 2, "componentType": BYTE, "count": count, "type": "SCALAR"},
-        {"bufferView": 3, "componentType": UINT if wide else USHORT, "count": int(triangles.size), "type": "SCALAR"},
+        {"bufferView": 1, "componentType": USHORT, "count": count, "type": "VEC2"},
+        {"bufferView": 2, "componentType": UINT if wide else USHORT, "count": int(triangles.size), "type": "SCALAR"},
     ]
     document = {
         "asset": {"version": "2.0", "generator": "scripts/build_building_tiles.py"},
@@ -77,7 +76,7 @@ def write_glb(path, positions, building, kind, triangles, scale, translation, na
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"name": name, "mesh": 0, "scale": [float(v) for v in scale], "translation": [float(v) for v in translation]}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "_BUILDING": 1, "_KIND": 2}, "indices": 3, "mode": 4}]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "_BUILDING": 1}, "indices": 2, "mode": 4}]}],
         "accessors": accessors,
         "bufferViews": views,
         "buffers": [{"byteLength": int(offsets[-1])}],
@@ -126,12 +125,13 @@ def read_glb(path) -> dict:
     (mesh,) = document["meshes"]
     (primitive,) = mesh["primitives"]
     attributes = primitive["attributes"]
+    building = accessor(attributes["_BUILDING"])
     return {
         "document": document,
         "scale": np.array(node["scale"]),
         "translation": np.array(node["translation"]),
         "positions": accessor(attributes["POSITION"]),
-        "building": accessor(attributes["_BUILDING"])[:, 0],
-        "kind": accessor(attributes["_KIND"])[:, 0],
+        "building": building[:, 0],
+        "kind": building[:, 1],
         "triangles": accessor(primitive["indices"]).reshape(-1, 3),
     }
