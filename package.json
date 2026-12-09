@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "data:fetch": "uv run scripts/fetch_osm.py && uv run scripts/fetch_bbr.py && uv run scripts/fetch_kk.py",
-    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_tiles.py && uv run scripts/build_overlays.py"
+    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_tiles.py && uv run scripts/build_terrain.py && uv run scripts/build_overlays.py"
   },
   "dependencies": {
     "maplibre-gl": "^6.21.0"

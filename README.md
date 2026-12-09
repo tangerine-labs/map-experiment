@@ -3,7 +3,8 @@
 A web viewer of Copenhagen where every building is extruded to a height measured from the national
 lidar survey (Danmarks Højdemodel), on a vector basemap. Buildings can be coloured by height,
 construction year, preservation value, road noise or green roofs, and clicking one shows its
-details. From zoom 15, roofs take their shape from the lidar surface.
+details. From zoom 15, roofs take their shape from the lidar surface. The ground follows the same
+survey's terrain model, so the city's hills, ramparts and cuttings are there.
 
 On top of that, some of Copenhagen Municipality's open map layers can be switched on:
 districts, neighbourhoods and local plans, and city inventory such as trees, street lights, bike
@@ -21,6 +22,7 @@ The built tiles are in the repository, so the viewer runs without any of the dat
 | Part | Source | Licence |
 | --- | --- | --- |
 | Building heights | Computed here from Danmarks Højdemodel (surface model minus terrain model, 1 m grid), via Datafordeler | CC BY 4.0 |
+| Ground elevation | Danmarks Højdemodel terrain model, via Datafordeler | CC BY 4.0 |
 | Construction year, use, floors | BBR, the Danish building register, via Datafordeler | CC BY 4.0 |
 | Preservation value, green roofs | Copenhagen Municipality's open map layers, via its WFS ([catalogue](https://www.opendata.dk/city-of-copenhagen)) | CC BY 4.0 |
 | Road noise | Same | CC0 1.0 |
@@ -62,6 +64,18 @@ How the numbers are made:
   shows which was used: about 10% flat, 28% shrunk footprint, 63% measured.
 - A building that reads as ground level in the lidar but has a floor count is drawn at 3.2 m per
   floor and marked as estimated. This applies to a handful of buildings newer than the survey.
+- **Ground** is the terrain model at about 5 m per pixel, in metres above sea level, drawn at true
+  scale (`TERRAIN_EXAGGERATION` in `src/main.js` makes it taller). It runs from sea level to
+  about 50 m, at the northern edge of the map area in Gladsaxe. Three things are changed from the survey:
+  - The ground under each building, and in a courtyard it encloses, is levelled to the median
+    height there. The viewer stands every shape on the ground under its own centre, so on a slope
+    a roof part would otherwise sit higher or lower than the walls it belongs to: before
+    levelling, 4,900 buildings had a roof part more than 0.5 m off. About 180 still do, mostly
+    buildings whose centre lies outside their own outline.
+  - Ground more than 8 m below sea level is raised to that. These are excavations that were open
+    on the day of the survey and have since been built on.
+  - The terrain continues 2 km beyond the map area and is eased down to sea level over the outer
+    kilometre, so the ground does not end in a cliff. Beyond that the map is flat.
 
 Checked against the independent [Copenhagen Building LiDAR Metrics](https://github.com/greyscalar/copenhagen-building-lidar-metrics)
 dataset on 20,000 buildings: median absolute difference 0.18 m, and 94% of buildings over 50 m2
@@ -77,7 +91,7 @@ DATAFORDELER_API_KEY=...
 
 ```sh
 npm run data:fetch   # OSM footprints, BBR records and the municipal layers (0.4 GB) -> data/raw
-npm run data:build   # lidar heights, roof shapes, vector tiles and overlays; the first run downloads
+npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; the first run downloads
                      # about 9 GB of elevation data and keeps 0.8 GB of it in data/raw/dhm
 ```
 
@@ -90,4 +104,5 @@ npm run data:build   # lidar heights, roof shapes, vector tiles and overlays; th
 | `scripts/build_roofs.py` | Cuts roof parts out of the 0.4 m surface, writes `data/derived/roofs.parquet` |
 | `scripts/build_roof_shapes.py` | Tidies the roof parts using the footprints, writes `data/derived/roof_shapes.parquet` and `roof_methods.parquet` |
 | `scripts/build_tiles.py` | Writes vector tiles to `public/tiles/`: buildings for zooms 11 to 14, roof parts for zoom 15; the viewer overzooms from there |
+| `scripts/build_terrain.py` | Downloads the terrain model at 2 m, levels the ground under the buildings and writes elevation tiles for zooms 10 to 14 to `public/tiles/terrain/` |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |

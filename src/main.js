@@ -11,8 +11,12 @@ maplibregl.setWorkerUrl(workerUrl);
 const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const TILES = `${location.origin}${import.meta.env.BASE_URL}tiles`;
 
+// How much taller than life the ground is drawn. The map area rises to about 50 m over
+// several kilometres, so at 1 the hills are true to scale and gentle.
+const TERRAIN_EXAGGERATION = 1;
+
 const ATTRIBUTION =
-  'Heights from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata. ' +
+  'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata. ' +
   'Building data from Bygnings- og Boligregistret (BBR). Both CC BY 4.0. ' +
   'Footprints © OpenStreetMap contributors. ' +
   'Municipal layers © Københavns Kommune, CC BY 4.0 and CC0';
@@ -104,9 +108,10 @@ function showLegend(modeName) {
 }
 
 async function loadStyle() {
-  const [style, meta] = await Promise.all([
+  const [style, meta, ground] = await Promise.all([
     fetch(BASEMAP_STYLE).then((r) => r.json()),
     fetch(`${TILES}/buildings/metadata.json`).then((r) => r.json()),
+    fetch(`${TILES}/terrain/metadata.json`).then((r) => r.json()),
   ]);
 
   // Keep the ground purely vector: drop the raster relief the basemap uses when zoomed out.
@@ -117,6 +122,19 @@ async function loadStyle() {
   // Softer light than the default, so roofs stay close to their set colour and
   // walls are shaded just enough to read as 3D.
   style.light = { anchor: 'viewport', color: '#ffffff', intensity: 0.25, position: [1.5, 200, 40] };
+
+  // The ground itself: elevation from the lidar terrain model. The basemap is draped
+  // over it and the buildings stand on it. Outside its bounds the ground is sea level.
+  style.sources.terrain = {
+    type: 'raster-dem',
+    tiles: [`${TILES}/terrain/{z}/{x}/{y}.png`],
+    tileSize: ground.tileSize,
+    encoding: ground.encoding,
+    minzoom: ground.minzoom,
+    maxzoom: ground.maxzoom,
+    bounds: ground.bounds,
+  };
+  style.terrain = { source: 'terrain', exaggeration: TERRAIN_EXAGGERATION };
 
   style.sources.buildings = {
     type: 'vector',
