@@ -16,6 +16,11 @@ AREA_LONLAT = (12.4536, 55.6162, 12.6495, 55.7321)
 # kilometres: the grid the elevation rasters are fetched on.
 AREA_UTM = (716000, 6168000, 730000, 6183000)
 
+# Where the three.js viewer puts its zero: near the middle of the area, on a whole
+# kilometre. It draws in metres east and north of this point, which keeps the
+# coordinates small enough for the graphics card's 32-bit numbers.
+ORIGIN_UTM = (723000, 6175000)
+
 
 def env(name: str) -> str:
     """Read a credential from the environment or the project's .env file."""
