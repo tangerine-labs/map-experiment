@@ -107,15 +107,16 @@ def sample(raster: np.ndarray, east: np.ndarray, north: np.ndarray) -> np.ndarra
     return np.where(inside, top * (1 - fr) + bottom * fr, 0).astype(np.float32)
 
 
-def level_buildings(level: np.ndarray, west: float, north: float, pixel: float) -> None:
+def level_buildings(level: np.ndarray, west: float, north: float, pixel: float, crs: int = 3857) -> None:
     """Flatten the ground under every footprint to its median height, in place.
 
-    `level` is a Web Mercator raster with its top left corner at `west`, `north`.
-    The viewer interpolates between pixel centres, so a footprint takes every pixel
-    it touches and one more ring around it: then all four pixels around any point
-    inside it are at the building's height.
+    `level` is a raster in the projection `crs` (Web Mercator for the Terrain-RGB
+    tiles, EPSG:25832 for the height grids of build_heights.py) with its top left
+    corner at `west`, `north`. The viewer interpolates between pixel centres, so a
+    footprint takes every pixel it touches and one more ring around it: then all four
+    pixels around any point inside it are at the building's height.
     """
-    footprints = gpd.read_parquet(DERIVED / "buildings.parquet").to_crs(3857).geometry.explode(index_parts=False)
+    footprints = gpd.read_parquet(DERIVED / "buildings.parquet").to_crs(crs).geometry.explode(index_parts=False)
     footprints = footprints[footprints.geom_type == "Polygon"]
     # An enclosed courtyard is levelled with its building: the centre of a block built
     # around one lies in the courtyard. Largest first, so that a building standing in
