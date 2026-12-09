@@ -8,13 +8,16 @@
     "build": "vite build",
     "preview": "vite preview",
     "data:fetch": "uv run scripts/fetch_osm.py && uv run scripts/fetch_bbr.py && uv run scripts/fetch_kk.py && uv run scripts/fetch_citymodel.py",
-    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_terrain.py && uv run scripts/build_mesh.py && uv run scripts/build_tiles.py && uv run scripts/build_overlays.py"
+    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_terrain.py && uv run scripts/build_heights.py && uv run scripts/build_mesh.py && uv run scripts/build_tiles.py && uv run scripts/build_overlays.py",
+    "test": "vitest run"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-style-spec": "^27.2.0",
-    "maplibre-gl": "^6.21.0"
+    "maplibre-gl": "^6.21.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
