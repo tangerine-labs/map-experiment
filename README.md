@@ -20,8 +20,9 @@ The built tiles are in the repository, so the viewer runs without any of the dat
 ## The three.js viewer
 
 A second viewer is being built at `/next.html`, drawn with [three.js](https://threejs.org) alone:
-no map library and no basemap from elsewhere. So far it shows the ground under a computed sky. It
-reads and writes the same URL hash as the viewer above, so a link opens the same view in either.
+no map library and no basemap from elsewhere. So far it shows the ground and the municipality's
+trees under a computed sky. It reads and writes the same URL hash as the viewer above, so a link
+opens the same view in either.
 
 It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
 area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
@@ -31,14 +32,25 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | --- | --- |
 | `src/next/app.js` | Wiring only |
 | `src/next/state.js` | The one store that the scene and the interface share |
-| `src/next/geo/` | Projection, tile grid, zoom and URL hash: pure functions, with tests |
-| `src/next/data/` | Loading the manifest and the terrain's height tiles; height lookup |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, compass, scale, URL hash. Never imports three |
+| `src/next/geo/` | Projection, tile grid, zoom and URL hash, the shape of a tree: pure functions, with tests |
+| `src/next/data/` | Loading the manifest, the terrain's height tiles and the table of trees; height lookup |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain, trees. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, layer switches, compass, scale, URL hash. Never imports three |
 
 ```sh
 npm test         # unit tests
 ```
+
+**Trees.** All 74,604 trees of the municipal register are drawn, from one table
+(`public/data/trees/`, 9.3 MB, about 5 MB compressed). The 62,084 that the lidar shows each have
+a measured crown: how far it reaches in 12 directions at 6 heights. Near the point looked at, each
+of those is drawn with exactly that outline, closed at its measured height, on a trunk that leans
+the way its crown does. Further off, a tree is a simple crown of its measured height and width,
+and from two kilometres a pyramid of four triangles. The switch is made by triangle count, at most
+about 600,000 for all trees, so it comes sooner in a dense park. Three things are not measured:
+the crown's underside, which the lidar cannot see and which is drawn as a shallow bowl in to the
+trunk; the trunk's thickness; and the leaf and bark colours, which go by genus. The 12,520 trees
+the lidar does not show are drawn as newly planted ones, from the register alone.
 
 ## Data
 

@@ -10,6 +10,8 @@ const LICENCES = {
  */
 export const SOURCES = [
   { text: 'Terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
+  { text: 'Trees from the tree register of Københavns Kommune', licence: 'CC BY 4.0' },
+  { text: 'Tree heights and crowns computed from Danmarks Højdemodel, Klimadatastyrelsen', licence: 'CC BY 4.0' },
 ];
 
 /** Fill `element` with the credits for `sources`. */

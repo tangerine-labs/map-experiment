@@ -5,6 +5,7 @@
 //             degrees, metres from it to the camera, degrees from straight down,
 //             and the compass direction looked in, clockwise from true north
 //   viewport  { width, height } of the canvas in CSS pixels
+//   trees     whether the trees are drawn
 
 export function createStore(initial) {
   let state = initial;
