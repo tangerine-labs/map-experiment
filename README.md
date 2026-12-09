@@ -23,6 +23,11 @@ A second viewer is being built at `/next.html`, drawn with [three.js](https://th
 no map library and no basemap from elsewhere. So far it shows the ground under a computed sky. It
 reads and writes the same URL hash as the viewer above, so a link opens the same view in either.
 
+The municipal overlays can be switched on in it: boundaries and plans as outlines that follow the
+ground, with their names, and city inventory as dots. A click shows the same details as in the
+viewer above. Each overlay's file is fetched when it is first switched on. The areas are not
+tinted, and municipal trees are not in the list: they are to be drawn as trees.
+
 It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
 area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
 here; the compass and the bearing in the URL are true, and the geometry is left on the grid.
@@ -30,11 +35,12 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | Folder | Holds |
 | --- | --- |
 | `src/next/app.js` | Wiring only |
+| `src/next/overlays.js` | Wiring for the overlays, their names and the popup |
 | `src/next/state.js` | The one store that the scene and the interface share |
-| `src/next/geo/` | Projection, tile grid, zoom and URL hash: pure functions, with tests |
-| `src/next/data/` | Loading the manifest and the terrain's height tiles; height lookup |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, compass, scale, URL hash. Never imports three |
+| `src/next/geo/` | Projection, tile grid, zoom and URL hash, and placing things on the screen: pure functions, with tests |
+| `src/next/data/` | Loading the manifest and the terrain's height tiles; height lookup. The overlays: what each is, loading, what lies at a point |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain, overlays. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, compass, scale, URL hash, overlay panel, names, popup. Never imports three |
 
 ```sh
 npm test         # unit tests

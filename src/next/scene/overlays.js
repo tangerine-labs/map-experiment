@@ -62,19 +62,22 @@ function discTexture(colour) {
   return texture;
 }
 
+// Higher for the overlays listed first in the panel.
+const rank = (item) => OVERLAYS.length - OVERLAYS.indexOf(item);
+
 function pointObject(overlay) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(overlay.positions, 3));
   geometry.computeBoundingSphere();
-  // Colours as chosen, not run through the scene's tone mapping and haze, so
-  // that a dot matches its swatch in the panel.
+  // Colours as chosen, not run through the scene's tone mapping, so that a dot
+  // matches its swatch in the panel. They do fade into the haze with the ground.
   const material = new PointsMaterial({
     map: discTexture(overlay.item.colour),
     sizeAttenuation: true,
     alphaTest: 0.5,
     alphaToCoverage: true,
     toneMapped: false,
-    fog: false,
+    fog: true,
   });
   return new Points(geometry, material);
 }
@@ -84,12 +87,13 @@ function lineObject(overlay) {
   const material = new LineMaterial({
     color: overlay.item.colour,
     linewidth: LINE_WIDTH,
-    alphaToCoverage: true,
     toneMapped: false,
-    fog: false,
+    fog: true,
     polygonOffset: true,
     polygonOffsetFactor: -2,
-    polygonOffsetUnits: -8,
+    // Where outlines of two overlays run together, the one listed first in the
+    // panel is drawn in front, rather than the two taking turns.
+    polygonOffsetUnits: -8 - 4 * rank(overlay.item),
   });
   return new LineSegments2(geometry, material);
 }
@@ -126,8 +130,7 @@ export function createOverlayScene({ scene }) {
       let entry = drawn.get(id);
       if (!entry) {
         entry = { overlay, object: kind === 'point' ? pointObject(overlay) : lineObject(overlay), on: true };
-        // Where outlines run together, the one listed first in the panel is on top.
-        entry.object.renderOrder = 1 + OVERLAYS.length - OVERLAYS.indexOf(overlay.item);
+        entry.object.renderOrder = 1 + rank(overlay.item);
         drawn.set(id, entry);
         group.add(entry.object);
       }

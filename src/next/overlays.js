@@ -28,6 +28,7 @@ const CLICK_SLACK = 4; // pixels around a dot that still count as a click on it
  *   pick(x, y, options)      what lies under a pixel
  *   describe(found, solid)   the popup's sections for a pick
  *   sources()                the credits for the overlays that are on
+ *   get(id)                  an overlay's numbers, while it is on
  */
 export function connectOverlays({ state, scene, camera, frame, terrain, base, beforeDraw, invalidate, elements }) {
   state.set({ overlays: [], overlayErrors: {}, labels: [], selection: null });
@@ -173,6 +174,9 @@ export function connectOverlays({ state, scene, camera, frame, terrain, base, be
     },
 
     sources: () => overlaySources(state.get().overlays),
+
+    /** The loaded overlay with this id (see data/overlays.js), if it is on. */
+    get: (id) => shown.get(id),
 
     /** For measuring: time spent loading each overlay and placing labels. */
     timings: { load: loader.timings, labels: labels.cost },
