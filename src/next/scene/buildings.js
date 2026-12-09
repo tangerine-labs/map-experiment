@@ -9,7 +9,6 @@
 // lookup texture that holds the roughness and metalness of each kind of surface
 // (materials.js). The texture is made here from that table; it is not an image.
 import {
-  BackSide,
   BufferAttribute,
   BufferGeometry,
   DataTexture,
@@ -17,6 +16,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshStandardMaterial,
   NearestFilter,
 } from 'three';
@@ -26,6 +26,7 @@ import { SURFACES, surfaceIndex } from '../materials.js';
 import { HIGHLIGHT_COLOUR, PROPERTIES, buildingColour, rgb } from '../modes.js';
 
 const REFLECTION = 1; // how strongly buildings mirror the sky, times the scene's own setting
+const SHADOW_SLOPE = 2; // how far a face is moved back in the shadow map, in steps of its own slope there
 const MAX_SLOTS = 255; // tiles that can be told apart when picking
 
 // A screen colour channel (0 to 255) as the linear light the renderer works in, 0 to 65535.
@@ -59,12 +60,9 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
   // The texture's values are used as they are: the material's own factors stay at 1.
   // Both sides of a face are drawn: a few of the city model's walls are wound
   // inwards, and would be holes otherwise.
-  // Into the sun's shadow map go only the faces turned away from the sun: a
-  // building's shadow is the same, and a face in the sun can then never shade
-  // itself in stripes.
   const material = new MeshStandardMaterial({
     side: DoubleSide,
-    shadowSide: BackSide,
+    shadowSide: DoubleSide,
     vertexColors: true,
     flatShading: true,
     roughness: 1,
@@ -73,6 +71,10 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
     metalnessMap: surfaces,
     envMapIntensity: REFLECTION,
   });
+  // What the buildings are drawn with into the sun's shadow map: every face,
+  // moved away from the sun by more the more steeply the sun's rays graze it,
+  // so that a face in the sun does not shade itself in stripes.
+  const shadowMaterial = new MeshDepthMaterial({ polygonOffset: true, polygonOffsetFactor: SHADOW_SLOPE, polygonOffsetUnits: SHADOW_SLOPE });
   // For picking: each vertex's colour says which building it is (see resolve).
   const pickMaterial = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true, fog: false, toneMapped: false });
   const loader = new GLTFLoader();
@@ -176,6 +178,7 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
     // A coarse tile is drawn in runs, which three does for a list of materials.
     mesh.material = level === 'coarse' ? [material] : material;
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.customDepthMaterial = shadowMaterial;
     const pickMesh = new Mesh(pickGeometry, level === 'coarse' ? [pickMaterial] : pickMaterial);
     pickMesh.position.copy(mesh.position);
     pickMesh.scale.copy(mesh.scale);
