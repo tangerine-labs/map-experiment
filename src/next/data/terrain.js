@@ -1,7 +1,9 @@
 // The ground's heights: a coarse grid of the whole area, and kilometre tiles at
 // full detail that are fetched as they are asked for and dropped when there are
-// too many. Heights are looked up here, from the same numbers the scene draws.
+// too many (see tiles.js). Heights are looked up here, from the same numbers the
+// scene draws.
 import { createTiling, heightIn } from '../geo/grid.js';
+import { createTileStore } from './tiles.js';
 
 /** The heights in a file: `columns` x `rows` little-endian 16-bit integers. */
 export function parseHeights(buffer, columns, rows) {
@@ -32,35 +34,18 @@ export async function loadTerrain({ terrain, base, limit, onLoad, onDrop, load =
   const { columns, rows, file } = terrain.coarse;
   const coarse = tiling.coarseGrid(parseHeights(await load(base + file), columns, rows));
 
-  const tiles = new Map(); // loaded tiles by key, least recently wanted first
-  const loading = new Set();
-  let wanted = new Set();
-
-  function drop() {
-    for (const [key, tile] of tiles) {
-      if (tiles.size <= limit) break;
-      if (wanted.has(key)) continue;
-      tiles.delete(key);
-      onDrop(tile.kx, tile.ky);
-    }
-  }
-
-  async function fetchTile(kx, ky) {
-    const key = tiling.key(kx, ky);
-    loading.add(key);
-    try {
+  const squares = new Map(); // key -> [kx, ky], of the squares asked for
+  const tiles = createTileStore({
+    limit,
+    has: (key) => tiling.has(...squares.get(key)),
+    async load(key) {
+      const [kx, ky] = squares.get(key);
       const url = base + path.replace('{east}', kx).replace('{north}', ky);
-      const grid = tiling.tileGrid(kx, ky, parseHeights(await load(url), samples, samples));
-      tiles.set(key, { kx, ky, grid });
-      onLoad(kx, ky, grid);
-      drop();
-    } catch (error) {
-      // The coarse grid goes on standing in for the tile.
-      console.error(error);
-    } finally {
-      loading.delete(key);
-    }
-  }
+      return { kx, ky, grid: tiling.tileGrid(kx, ky, parseHeights(await load(url), samples, samples)) };
+    },
+    onLoad: (key, { kx, ky, grid }) => onLoad(kx, ky, grid),
+    onDrop: (key, { kx, ky }) => onDrop(kx, ky),
+  });
 
   return {
     tiling,
@@ -71,20 +56,8 @@ export async function loadTerrain({ terrain, base, limit, onLoad, onDrop, load =
      * before stay while there is room.
      */
     want(list) {
-      wanted = new Set(list.map(([kx, ky]) => tiling.key(kx, ky)));
-      for (const [kx, ky] of [...list].reverse()) {
-        const key = tiling.key(kx, ky);
-        const tile = tiles.get(key);
-        if (tile) {
-          tiles.delete(key);
-          tiles.set(key, tile);
-        }
-      }
-      for (const [kx, ky] of list) {
-        const key = tiling.key(kx, ky);
-        if (!tiles.has(key) && !loading.has(key) && tiling.has(kx, ky)) fetchTile(kx, ky);
-      }
-      drop();
+      for (const [kx, ky] of list) squares.set(tiling.key(kx, ky), [kx, ky]);
+      tiles.want(list.map(([kx, ky]) => tiling.key(kx, ky)));
     },
 
     /** Metres above sea level at a UTM point: from its tile if loaded, else the coarse grid; 0 outside both. */
@@ -94,6 +67,6 @@ export async function loadTerrain({ terrain, base, limit, onLoad, onDrop, load =
     },
 
     /** How many tiles are loaded and how many are on their way. */
-    count: () => ({ loaded: tiles.size, loading: loading.size }),
+    count: tiles.count,
   };
 }

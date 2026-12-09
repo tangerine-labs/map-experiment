@@ -21,6 +21,29 @@ export function heightIn(grid, east, north) {
 }
 
 /**
+ * The squares of a grid that come within `radius` metres of a UTM point, nearest
+ * first, as [ix, iy]: square ix, iy runs `size` metres east and north from
+ * (ix * size + offset, iy * size + offset).
+ */
+export function squaresNear(e, n, radius, size, offset = 0) {
+  const found = [];
+  const x0 = Math.floor((e - radius - offset) / size);
+  const x1 = Math.floor((e + radius - offset) / size);
+  const y0 = Math.floor((n - radius - offset) / size);
+  const y1 = Math.floor((n + radius - offset) / size);
+  for (let ix = x0; ix <= x1; ix++) {
+    for (let iy = y0; iy <= y1; iy++) {
+      const w = ix * size + offset;
+      const s = iy * size + offset;
+      const edge = Math.hypot(e - Math.min(Math.max(e, w), w + size), n - Math.min(Math.max(n, s), s + size));
+      if (edge <= radius) found.push({ ix, iy, edge, centre: Math.hypot(e - (w + size / 2), n - (s + size / 2)) });
+    }
+  }
+  found.sort((a, b) => a.edge - b.edge || a.centre - b.centre);
+  return found.map(({ ix, iy }) => [ix, iy]);
+}
+
+/**
  * The tiling described by the manifest's `terrain` entry. A square is named by
  * the kilometre coordinates of its south-west corner, [kx, ky]. Its samples start
  * `offset` metres east and north of that corner and run `size` metres from there.
@@ -75,20 +98,6 @@ export function createTiling(terrain) {
     }),
 
     /** Squares with a tile file that come within `radius` metres of a UTM point, nearest first. */
-    near(e, n, radius) {
-      const found = [];
-      const reach = Math.ceil(radius / size);
-      const [cx, cy] = squareAt(e, n);
-      for (let kx = cx - reach; kx <= cx + reach; kx++) {
-        for (let ky = cy - reach; ky <= cy + reach; ky++) {
-          if (!listed.has(key(kx, ky))) continue;
-          const [w, s, ea, no] = bounds(kx, ky);
-          const edge = Math.hypot(e - Math.min(Math.max(e, w), ea), n - Math.min(Math.max(n, s), no));
-          if (edge <= radius) found.push({ kx, ky, edge, centre: Math.hypot(e - (w + ea) / 2, n - (s + no) / 2) });
-        }
-      }
-      found.sort((a, b) => a.edge - b.edge || a.centre - b.centre);
-      return found.map(({ kx, ky }) => [kx, ky]);
-    },
+    near: (e, n, radius) => squaresNear(e, n, radius, size, offset).filter(([kx, ky]) => listed.has(key(kx, ky))),
   };
 }
