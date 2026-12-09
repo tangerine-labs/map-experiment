@@ -36,14 +36,14 @@ const SHADOW_SIZE = 4096; // texels along a side of the sun's shadow map
 const MAX_ANISOTROPY = 8; // samples along the line of sight for the ground's picture at a low angle
 // Detailed tiles are loaded within this many metres of the point looked at: more
 // from further away, up to a limit. From high up the coarse grid is all it takes.
-const detailRadius = (distance) => (distance > 8000 ? 0 : Math.min(Math.max(distance * 1.5, 1500), 3000));
+const detailRadius = (distance) => (distance > 8000 ? 0 : Math.min(Math.max(distance * 1.2, 1200), 2200));
 
 // Building tiles kept: every coarse one there is, and detailed ones of 500 m.
 const MAX_BUILDING_TILES = { coarse: 64, detail: 120 };
 const BUILDING_FETCHES = { coarse: 2, detail: 4 }; // at a time
 // Buildings get their real shape within this many metres of the point looked at.
 // From far away they are the coarse tiles' blocks, which is all that can be seen.
-const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(distance * 2, 1000), 2500));
+const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(distance * 2, 1000), 2200));
 
 async function start() {
   const manifest = await loadManifest(DATA);

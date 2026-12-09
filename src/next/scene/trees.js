@@ -142,7 +142,9 @@ const SHAPES = {
 /**
  * Adds the trees of `table` (see data/trees.js) to `scene`. `frame` is the
  * viewer's frame, `invalidate()` asks for a frame, and `reshaped()` says that
- * the trees that cast shadows, the near and the mid ones, have changed. Every
+ * the trees that cast shadows have changed: the near ones, which are chosen by
+ * where the camera looks and not by what is in view, so that turning the view
+ * leaves the shadows as they are. Every
  * tree drawn is drawn into `pickScene` too, in a colour that is its number
  * (TREE_MARK). Returns
  *
@@ -251,7 +253,6 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
     dot: instanced(SHAPES.dot, count),
   };
   // Further off than the mid trees, a tree's shadow is too small to tell.
-  shapes.crown.castShadow = shapes.conifer.castShadow = shapes.trunk.castShadow = true;
 
   // Put tree i in `mesh` at `at`, `wide` across and `tall` high, turned about its axis.
   function place(mesh, i, at, wide, tall, colours) {
@@ -437,7 +438,7 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
   const matrix = new Matrix4();
   const forward = new Vector3();
   let lists = { mid: '', far: '', dot: '' };
-  let casting = ''; // the near cells drawn and the mid list: what casts shadows
+  let casting = ''; // the near cells drawn: what casts shadows
   const drawn = { high: 0, low: 0, nearTriangles: 0, waiting: 0 };
 
   // The camera's view with a margin around it, as a frustum.
@@ -572,7 +573,7 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
     }
     lists = { mid: midKey, far: farKey, dot: dotKey };
 
-    let cast = midKey;
+    let cast = '';
     for (const [key, mesh] of built) {
       mesh.userData.twin.visible = mesh.visible;
       if (mesh.visible) cast += ` ${key}`;
