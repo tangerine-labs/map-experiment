@@ -128,7 +128,8 @@ const SHAPES = {
 
 /**
  * Adds the trees of `table` (see data/trees.js) to `scene`. `frame` is the
- * viewer's frame and `invalidate()` asks for a frame. Returns
+ * viewer's frame, `invalidate()` asks for a frame, and `reshaped()` says that
+ * the trees that cast shadows, the near and the mid ones, have changed. Returns
  *
  *   look(view, camera)  follow the state's camera `view`; `camera` is the three camera
  *   step()              call at the start of every frame: builds what is waiting
@@ -136,7 +137,7 @@ const SHAPES = {
  *   treeOf(hit)         the number of the tree a three.js raycast `hit`, or -1
  *   stats()             what is drawn, for measuring
  */
-export function createTreeScene({ scene, frame, table, invalidate }) {
+export function createTreeScene({ scene, frame, table, invalidate, reshaped = () => {} }) {
   const { columns: c, scale: s, count } = table;
   const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0 });
   const group = new Group();
@@ -201,6 +202,7 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
     mesh.frustumCulled = false; // what is out of view is left out when the list is made
     mesh.userData.trees = new Uint32Array(capacity); // the tree each instance is, for picking
     mesh.userData.triangles = mesh.geometry.index.count / 3;
+    mesh.receiveShadow = true;
     group.add(mesh);
     return mesh;
   }
@@ -212,6 +214,8 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
     far: instanced(SHAPES.far, count),
     dot: instanced(SHAPES.dot, count),
   };
+  // Further off than the mid trees, a tree's shadow is too small to tell.
+  shapes.crown.castShadow = shapes.conifer.castShadow = shapes.trunk.castShadow = true;
 
   // Put tree i in `mesh` at `at`, `wide` across and `tall` high, turned about its axis.
   function place(mesh, i, at, wide, tall, colours) {
@@ -328,6 +332,7 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
     mesh.updateMatrixWorld();
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
+    mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData = { trees: cell.trees, starts, triangles: job.triangle };
     nearGroup.add(mesh);
     built.set(keyOf(cell, level), mesh);
@@ -358,6 +363,7 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
   const matrix = new Matrix4();
   const forward = new Vector3();
   let lists = { mid: '', far: '', dot: '' };
+  let casting = ''; // the near cells drawn and the mid list: what casts shadows
   const drawn = { high: 0, low: 0, nearTriangles: 0, waiting: 0 };
 
   // The camera's view with a margin around it, as a frustum.
@@ -491,6 +497,13 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
       upload(shapes.dot);
     }
     lists = { mid: midKey, far: farKey, dot: dotKey };
+
+    let cast = midKey;
+    for (const [key, mesh] of built) if (mesh.visible) cast += ` ${key}`;
+    if (cast !== casting) {
+      casting = cast;
+      reshaped();
+    }
   }
 
   // Whether the camera has moved enough since the last choice to make another.
@@ -536,6 +549,7 @@ export function createTreeScene({ scene, frame, table, invalidate }) {
       visible = on;
       group.visible = on;
       if (on && lookedAt) choose();
+      reshaped();
       invalidate();
     },
 

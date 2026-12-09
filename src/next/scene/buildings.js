@@ -9,6 +9,7 @@
 // lookup texture that holds the roughness and metalness of each kind of surface
 // (materials.js). The texture is made here from that table; it is not an image.
 import {
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   DataTexture,
@@ -47,18 +48,23 @@ function surfaceTexture() {
 }
 
 /**
- * `tiling` is from data/buildings.js. Returns `show(level, key, tile)` and
- * `hide(level, key)` for tiles as they come and go, `setDetail(on)`,
- * `setMode(mode)`, `setHighlight(ids)`, and for picking `pickScene` and
- * `resolve(pixel)`.
+ * `tiling` is from data/buildings.js. `invalidate()` asks for a frame, and
+ * `reshaped()` says that what stands in the scene, and so its shadows, has
+ * changed. Returns `show(level, key, tile)` and `hide(level, key)` for tiles as
+ * they come and go, `setDetail(on)`, `setMode(mode)`, `setHighlight(ids)`, and
+ * for picking `pickScene` and `resolve(pixel)`.
  */
-export function createBuildingScene({ scene, frame, tiling, invalidate }) {
+export function createBuildingScene({ scene, frame, tiling, invalidate, reshaped = () => {} }) {
   const surfaces = surfaceTexture();
   // The texture's values are used as they are: the material's own factors stay at 1.
   // Both sides of a face are drawn: a few of the city model's walls are wound
   // inwards, and would be holes otherwise.
+  // Into the sun's shadow map go only the faces turned away from the sun: a
+  // building's shadow is the same, and a face in the sun can then never shade
+  // itself in stripes.
   const material = new MeshStandardMaterial({
     side: DoubleSide,
+    shadowSide: BackSide,
     vertexColors: true,
     flatShading: true,
     roughness: 1,
@@ -170,6 +176,7 @@ export function createBuildingScene({ scene, frame, tiling, invalidate }) {
     mesh.material.dispose?.();
     // A coarse tile is drawn in runs, which three does for a list of materials.
     mesh.material = level === 'coarse' ? [material] : material;
+    mesh.castShadow = mesh.receiveShadow = true;
     const pickMesh = new Mesh(pickGeometry, level === 'coarse' ? [pickMaterial] : pickMaterial);
     pickMesh.position.copy(mesh.position);
     pickMesh.scale.copy(mesh.scale);
@@ -195,6 +202,7 @@ export function createBuildingScene({ scene, frame, tiling, invalidate }) {
       partsOver(coarse).delete(part);
       cover(coarse);
     }
+    reshaped();
     invalidate();
   }
 
@@ -219,6 +227,7 @@ export function createBuildingScene({ scene, frame, tiling, invalidate }) {
       } else {
         cover(key);
       }
+      reshaped();
       invalidate();
     },
 
@@ -230,6 +239,7 @@ export function createBuildingScene({ scene, frame, tiling, invalidate }) {
       detailOn = on;
       for (const tile of tiles.detail.values()) tile.holder.visible = tile.pickHolder.visible = on;
       for (const key of tiles.coarse.keys()) cover(key);
+      reshaped();
       invalidate();
     },
 

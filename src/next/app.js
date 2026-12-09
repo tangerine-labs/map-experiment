@@ -31,6 +31,7 @@ const DATA = `${import.meta.env.BASE_URL}data/`;
 const START = '#15.3/55.6632/12.5743/-17/60';
 
 const MAX_TILES = 48; // detailed terrain tiles kept; each is a square kilometre, with its picture
+const SHADOW_SIZE = 4096; // texels along a side of the sun's shadow map
 const MAX_ANISOTROPY = 8; // samples along the line of sight for the ground's picture at a low angle
 // Detailed tiles are loaded within this many metres of the point looked at: more
 // from further away, up to a limit. From high up the coarse grid is all it takes.
@@ -82,6 +83,14 @@ async function start() {
     })
     .catch((error) => console.error(error));
 
+  const [lon, lat] = frame.localToLonLat(0, 0);
+  const sky = createSky({
+    scene,
+    renderer,
+    convergence: gridConvergence(lon, lat),
+    shadowSize: Math.min(SHADOW_SIZE, renderer.capabilities.maxTextureSize),
+  });
+
   let city = null;
   const buildings = loadBuildings({
     buildings: manifest.buildings,
@@ -91,14 +100,11 @@ async function start() {
     onLoad: (level, key, tile) => city.show(level, key, tile).catch((error) => console.error(error)),
     onDrop: (level, key) => city.hide(level, key),
   });
-  city = createBuildingScene({ scene, frame, tiling: buildings.tiling, invalidate });
+  city = createBuildingScene({ scene, frame, tiling: buildings.tiling, invalidate, reshaped: sky.touch });
   state.subscribe(({ mode, hover, selected }) => {
     city.setMode(mode);
     city.setHighlight([hover, selected?.id].filter((id) => id != null));
   });
-
-  const [lon, lat] = frame.localToLonLat(0, 0);
-  const sky = createSky({ scene, renderer, convergence: gridConvergence(lon, lat) });
 
   const { camera, update } = createCamera({
     canvas: renderer.domElement,
@@ -135,7 +141,9 @@ async function start() {
     seen = view;
     const range = viewRange(view.distance);
     sky.setRange(range);
-    const [east, north] = frame.toUtm(...frame.lonLatToLocal(view.lon, view.lat));
+    const [x, z] = frame.lonLatToLocal(view.lon, view.lat);
+    const [east, north] = frame.toUtm(x, z);
+    sky.look({ target: [x, terrain.heightAt(east, north), z], distance: view.distance, pitch: view.pitch });
     const radius = detailRadius(view.distance);
     terrain.want(radius ? terrain.tiling.near(east, north, radius) : []);
     const shapes = buildingRadius(view.distance);
@@ -151,7 +159,7 @@ async function start() {
   // The trees arrive after the ground is on screen.
   loadTrees({ trees: manifest.trees, base: DATA })
     .then((table) => {
-      forest = createTreeScene({ scene, frame, table, invalidate });
+      forest = createTreeScene({ scene, frame, table, invalidate, reshaped: sky.touch });
       beforeDraw(forest.step);
       forest.show(state.get().trees);
       forest.look(state.get().camera, camera);
@@ -169,7 +177,7 @@ async function start() {
   connectBuilding(document.getElementById('building'), state);
 
   // Handy in the browser console.
-  window.app = { state, manifest, frame, terrain, ground, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
+  window.app = { state, manifest, frame, terrain, ground, sky, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
 }
 
 start().catch((error) => {

@@ -1,6 +1,6 @@
 // The WebGL renderer and the scene it draws. A frame is drawn only when
 // something asks for one with invalidate(): while nothing changes, nothing runs.
-import { ACESFilmicToneMapping, Scene, WebGLRenderer } from 'three';
+import { NeutralToneMapping, Scene, WebGLRenderer } from 'three';
 
 const MAX_PIXEL_RATIO = 2;
 
@@ -10,7 +10,9 @@ const MAX_PIXEL_RATIO = 2;
  */
 export function createRenderer({ canvas, state }) {
   const renderer = new WebGLRenderer({ canvas, antialias: true });
-  renderer.toneMapping = ACESFilmicToneMapping;
+  // Leaves a colour as it is up to nearly full brightness and only then eases it
+  // towards white, so what the legend shows is what is drawn (see sky.js).
+  renderer.toneMapping = NeutralToneMapping;
   const scene = new Scene();
 
   const steps = [];
