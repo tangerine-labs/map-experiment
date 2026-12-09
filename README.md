@@ -58,6 +58,9 @@ How the numbers are made:
     a building is drawn from the model only when its roof faces cover at least 80% of the
     footprint and its median and 90th-percentile heights are within 1.5 m of the lidar's.
     76% of the footprints with model faces pass; the rest are newer, altered or misaligned.
+  - A wall goes to the building whose roof edge it hangs from, since a footprint can be
+    drawn some metres inside the model's outline; a wall that hangs from no roof goes to
+    the footprint within 1.5 m of it.
   - The viewer's ground is flat, so each building is lowered by its own ground level, taken
     from the model's bottom faces.
   - Zoomed out, and for hover and click, these buildings still use the footprint as a block.

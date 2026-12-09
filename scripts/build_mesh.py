@@ -124,6 +124,38 @@ def nearest_accepted(triangles: np.ndarray, footprints, accepted: np.ndarray) ->
     return owner
 
 
+def hanging_from_roof(wall: np.ndarray, roof: np.ndarray, roof_owner: np.ndarray) -> np.ndarray:
+    """The footprint whose roof each wall triangle hangs from, or -1.
+
+    A wall shares its top corners with the roof above it, which says whose wall it is
+    even where the footprint is drawn some metres off the model's outline. A wall face
+    goes to the footprint whose roof faces touch the most of its corners: at least two
+    (an edge), and more than any other footprint's.
+    """
+    corners = np.rint(np.concatenate([roof.reshape(-1, 3), wall.reshape(-1, 3)]) * 1000).astype(np.int64)  # millimetres
+    _, corner = np.unique(corners, axis=0, return_inverse=True)
+    corner = corner.ravel()
+    roof_corner, wall_corner = corner[: len(roof) * 3], corner[len(roof) * 3 :]
+    on_roof = pd.DataFrame({"corner": roof_corner, "owner": np.repeat(roof_owner, 3)}).drop_duplicates()
+
+    # A four-cornered face was stored as two triangles in a row that share a diagonal;
+    # the lower one touches the roof at one corner only, so the face is judged whole.
+    second_half = np.zeros(len(wall), dtype=bool)
+    second_half[1:] = (wall[1:, 0] == wall[:-1, 0]).all(axis=1) & (wall[1:, 1] == wall[:-1, 2]).all(axis=1)
+    face = np.cumsum(~second_half) - 1
+
+    of_face = pd.DataFrame({"face": np.repeat(face, 3), "corner": wall_corner}).drop_duplicates()
+    votes = of_face.merge(on_roof, on="corner").groupby(["face", "owner"]).size().rename("corners").reset_index()
+    votes = votes.sort_values(["face", "corners"], ascending=[True, False])
+    first = votes.drop_duplicates("face")
+    second = votes[votes.duplicated("face")].drop_duplicates("face").set_index("face")["corners"]
+    runner_up = second.reindex(first["face"]).fillna(0).values
+    clear = first[(first["corners"].values >= 2) & (first["corners"].values > runner_up)]
+    owner_of_face = np.full(face[-1] + 1, -1)
+    owner_of_face[clear["face"].values] = clear["owner"].values
+    return owner_of_face[face]
+
+
 def write_tile(path, vertices: np.ndarray, triangles: np.ndarray, header: dict) -> int:
     wide = len(vertices) > 65535
     header = json.dumps({"vertices": len(vertices), "triangles": len(triangles), "wide": wide, **header}, separators=(",", ":")).encode()
@@ -152,14 +184,18 @@ def main() -> None:
     accepted = check.index[check["agrees"]].values
     print(f"{len(check)} footprints have model faces; {len(accepted)} agree with the lidar ({len(accepted) / len(check):.0%})")
 
-    # Faces of the accepted buildings. Roof faces outside every footprint (eaves) and
-    # all wall faces go to the accepted footprint they are next to.
+    # Faces of the accepted buildings. Roof faces outside every footprint (eaves) go to
+    # the accepted footprint they are next to. A wall goes to the accepted footprint
+    # whose roof it hangs from; failing that, to the one it is next to.
     loose = roof_owner < 0
     roof_owner[loose] = nearest_accepted(roof[loose], footprints, accepted)
-    wall = faces["wall"]
-    wall_owner = nearest_accepted(wall, footprints, accepted)
     is_accepted = np.zeros(len(buildings), dtype=bool)
     is_accepted[accepted] = True
+    wall = faces["wall"]
+    wall_owner = hanging_from_roof(wall, roof, roof_owner)
+    hangs = (wall_owner >= 0) & is_accepted[np.maximum(wall_owner, 0)]
+    wall_owner[~hangs] = nearest_accepted(wall[~hangs], footprints, accepted)
+    print(f"{hangs.sum()} wall triangles hang from an accepted roof, {(wall_owner[~hangs] >= 0).sum()} more are next to an accepted footprint")
     keep_roof = (roof_owner >= 0) & is_accepted[np.maximum(roof_owner, 0)]
     keep_wall = wall_owner >= 0
     triangles = np.concatenate([roof[keep_roof], wall[keep_wall]])
