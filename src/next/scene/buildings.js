@@ -12,6 +12,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   DataTexture,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -54,7 +55,10 @@ function surfaceTexture() {
 export function createBuildingScene({ scene, frame, tiling, invalidate }) {
   const surfaces = surfaceTexture();
   // The texture's values are used as they are: the material's own factors stay at 1.
+  // Both sides of a face are drawn: a few of the city model's walls are wound
+  // inwards, and would be holes otherwise.
   const material = new MeshStandardMaterial({
+    side: DoubleSide,
     vertexColors: true,
     flatShading: true,
     roughness: 1,
@@ -64,7 +68,7 @@ export function createBuildingScene({ scene, frame, tiling, invalidate }) {
     envMapIntensity: REFLECTION,
   });
   // For picking: each vertex's colour says which building it is (see resolve).
-  const pickMaterial = new MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
+  const pickMaterial = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true, fog: false, toneMapped: false });
   const loader = new GLTFLoader();
 
   const group = new Group();

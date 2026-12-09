@@ -20,8 +20,18 @@ The built tiles are in the repository, so the viewer runs without any of the dat
 ## The three.js viewer
 
 A second viewer is being built at `/next.html`, drawn with [three.js](https://threejs.org) alone:
-no map library and no basemap from elsewhere. So far it shows the ground under a computed sky. It
-reads and writes the same URL hash as the viewer above, so a link opens the same view in either.
+no map library and no basemap from elsewhere. So far it shows the ground and the buildings under
+a computed sky. It reads and writes the same URL hash as the viewer above, so a link opens the same
+view in either.
+
+Every building is real triangles with one material, whether its shape comes from the city model or
+from its footprint and the lidar's roof levels. Nothing is drawn on a building that is not in the
+data: no windows and no facade patterns. From far away a building is a plain block (2 km tiles);
+within 1 to 2.5 km of the point looked at it has its real shape (500 m tiles), and each detail tile
+takes over its part of the coarse tile. The colour modes, the legend and the details of a clicked
+building are those of the viewer above, plus the wall and roof material from the building register,
+which also sets how each surface takes the light: glass and metal mirror the sky, brick, wood and
+thatch are matte.
 
 It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
 area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
@@ -32,13 +42,20 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | `src/next/app.js` | Wiring only |
 | `src/next/state.js` | The one store that the scene and the interface share |
 | `src/next/geo/` | Projection, tile grid, zoom and URL hash: pure functions, with tests |
-| `src/next/data/` | Loading the manifest and the terrain's height tiles; height lookup |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, compass, scale, URL hash. Never imports three |
+| `src/next/modes.js`, `materials.js` | Colour modes and building materials: data and pure functions, with tests |
+| `src/next/data/` | Loading the manifest, the terrain's height tiles and the building tiles; height lookup; the tile store they share |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, picking. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, compass, scale, URL hash, colour menu and legend, building details. Never imports three |
 
 ```sh
 npm test         # unit tests
+npm run dev      # then, in another terminal, the viewer in a real browser:
+npx --yes --package playwright node tests/smoke.mjs
 ```
+
+The second command needs Chrome on the machine and nothing installed in the project; it checks
+that buildings are drawn, hovered, clicked and recoloured, that nothing is drawn while nothing
+changes, and that no request leaves the server.
 
 ## Data
 

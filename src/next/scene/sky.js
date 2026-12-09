@@ -8,13 +8,14 @@ import { Sky } from 'three/addons/objects/Sky.js';
 const SUN_ELEVATION = 35;
 const SUN_AZIMUTH = 215;
 
-const EXPOSURE = 0.45; // the sky model is far brighter than a screen
+const TURBIDITY = 8; // haze in the air: more of it whitens the sky and evens out the light from it
+const EXPOSURE = 0.42; // the sky model is far brighter than a screen
 const SUN_COLOUR = '#fff4e0';
-const SUN_STRENGTH = 3;
+const SUN_STRENGTH = 2.6;
 const SKY_COLOUR = '#dfe9f2'; // light from the sky, and
 const BOUNCE_COLOUR = '#a39f96'; // from the ground, on what the sun does not reach
-const AMBIENT_STRENGTH = 0.5;
-const REFLECTION_STRENGTH = 0.35; // of the sky in every surface: it lights them, and the smooth ones mirror it
+const AMBIENT_STRENGTH = 1.5;
+const REFLECTION_STRENGTH = 0.25; // of the sky in every surface: it lights them, and the smooth ones mirror it
 const HAZE_COLOUR = '#e9eff2'; // the sky's own colour at the horizon, so the ground fades into it
 const SKY_SIZE = 1e6; // metres; only has to hold the camera
 
@@ -37,6 +38,7 @@ export function createSky({ scene, renderer, convergence }) {
   sky.scale.setScalar(SKY_SIZE);
   sky.material.uniforms.sunPosition.value.copy(sun);
   sky.material.uniforms.cloudCoverage.value = 0;
+  sky.material.uniforms.turbidity.value = TURBIDITY;
 
   // What shiny surfaces reflect: the same sky without the sun's disc, which
   // would come out as a blotch once blurred.

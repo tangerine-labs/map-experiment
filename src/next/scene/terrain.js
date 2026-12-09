@@ -4,6 +4,7 @@
 // patch meets a coarse one. Beyond the last patch the ground goes on flat at
 // sea level, where the terrain data has been eased down to.
 import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const GROUND_COLOUR = '#c8cdbf';
 const SKIRT = 20; // metres the skirt hangs down
@@ -136,16 +137,34 @@ export function createTerrainScene({ scene, frame, tiling, coarse }) {
   surround.frustumCulled = false;
   group.add(surround);
 
-  const squares = new Map(); // key -> { coarse: Mesh, detail: Mesh or null }
-  for (const [kx, ky] of tiling.squares) {
+  // The coarse patches are one mesh, each patch a run of its triangles, so the
+  // whole area is a handful of draw calls: the runs between the patches that
+  // detailed tiles have replaced.
+  const squares = new Map(); // key -> { start, count, detail: Mesh or null }, in the mesh's order
+  const patches = tiling.squares.map(([kx, ky]) => {
     const [w, , e, n] = tiling.bounds(kx, ky);
     const samples = Math.round((e - w) / coarse.spacing) + 1;
     const row = Math.round((coarse.north - n) / coarse.spacing);
     const column = Math.round((w - coarse.west) / coarse.spacing);
-    const mesh = new Mesh(patchGeometry(coarse, frame, row, column, samples), material);
-    group.add(mesh);
-    squares.set(tiling.key(kx, ky), { coarse: mesh, detail: null });
+    const geometry = patchGeometry(coarse, frame, row, column, samples);
+    const count = geometry.index.count;
+    squares.set(tiling.key(kx, ky), { start: squares.size * count, count, detail: null });
+    return geometry;
+  });
+  const whole = new Mesh(mergeGeometries(patches), [material]);
+  whole.frustumCulled = false;
+  group.add(whole);
+
+  function drawCoarse() {
+    whole.geometry.clearGroups();
+    let run = null;
+    for (const { start, count, detail } of squares.values()) {
+      if (detail) run = null;
+      else if (run) run.count += count;
+      else whole.geometry.groups.push((run = { start, count, materialIndex: 0 }));
+    }
   }
+  drawCoarse();
 
   function hide(kx, ky) {
     const square = squares.get(tiling.key(kx, ky));
@@ -153,7 +172,7 @@ export function createTerrainScene({ scene, frame, tiling, coarse }) {
     group.remove(square.detail);
     square.detail.geometry.dispose();
     square.detail = null;
-    square.coarse.visible = true;
+    drawCoarse();
   }
 
   return {
@@ -161,8 +180,8 @@ export function createTerrainScene({ scene, frame, tiling, coarse }) {
       hide(kx, ky);
       const square = squares.get(tiling.key(kx, ky));
       square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns), material);
-      square.coarse.visible = false;
       group.add(square.detail);
+      drawCoarse();
     },
     hide,
   };
