@@ -101,3 +101,31 @@ export function createTiling(terrain) {
     near: (e, n, radius) => squaresNear(e, n, radius, size, offset).filter(([kx, ky]) => listed.has(key(kx, ky))),
   };
 }
+
+/**
+ * Where a UTM point lies in an image that is north up and covers `bounds`
+ * ([west, south, east, north]) exactly: [u, v], from 0 at the western and the
+ * southern edge to 1 at the eastern and the northern. Outside the image it is
+ * outside that range.
+ */
+export function imageUv([west, south, east, north], e, n) {
+  return [(e - west) / (east - west), (n - south) / (north - south)];
+}
+
+/**
+ * The images described by the manifest's `ground` entry: one of the whole area,
+ * and one per square of `size` metres, named by its south-west corner in metres.
+ * `file` is a path from the data folder and `bounds` the ground an image covers.
+ */
+export function createImageTiling(ground) {
+  const { size, path } = ground.tiles;
+  const listed = new Set(ground.tiles.list.map(([west, south]) => `${west}_${south}`));
+  return {
+    size,
+    overview: { file: ground.overview.file, bounds: ground.overview.bounds },
+    /** Whether the square with this south-west corner has an image. */
+    has: (west, south) => listed.has(`${west}_${south}`),
+    file: (west, south) => path.replace('{west}', west).replace('{south}', south),
+    bounds: (west, south) => [west, south, west + size, south + size],
+  };
+}

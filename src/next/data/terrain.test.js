@@ -17,6 +17,11 @@ const TERRAIN = {
   },
 };
 
+const GROUND = {
+  overview: { file: 'ground/overview.webp', bounds: [714000, 6166000, 716000, 6168000], pixel: 8 },
+  tiles: { path: 'ground/tiles/{west}_{south}.webp', size: 1000, pixel: 1, pixels: 1000, list: [[714000, 6166000], [715000, 6166000], [714000, 6167000]] },
+};
+
 const BUILDINGS = {
   levels: {
     coarse: { size: 2000, mesh: 'buildings/coarse/{east}_{north}.glb', list: 'buildings/coarse/{east}_{north}.json', tiles: [[714000, 6166000]] },
@@ -57,7 +62,7 @@ describe('parseHeights', () => {
 });
 
 describe('checkManifest', () => {
-  const whole = { crs: 'EPSG:25832', terrain: TERRAIN, buildings: BUILDINGS, trees: TREES };
+  const whole = { crs: 'EPSG:25832', terrain: TERRAIN, ground: GROUND, buildings: BUILDINGS, trees: TREES };
 
   test('accepts the layout the viewer reads', () => {
     expect(checkManifest(whole)).toBe(whole);
@@ -69,7 +74,9 @@ describe('checkManifest', () => {
     expect(() => checkManifest(undefined)).toThrow();
   });
 
-  test('refuses a manifest without the buildings or the trees', () => {
+  test('refuses a manifest without the ground image, the buildings or the trees', () => {
+    expect(() => checkManifest({ ...whole, ground: undefined })).toThrow(/ground/);
+    expect(() => checkManifest({ ...whole, ground: { ...GROUND, overview: { file: 'ground/overview.webp' } } })).toThrow(/ground/);
     expect(() => checkManifest({ ...whole, buildings: undefined })).toThrow(/buildings/);
     expect(() => checkManifest({ ...whole, buildings: { levels: { coarse: BUILDINGS.levels.coarse } } })).toThrow(/buildings/);
     expect(() => checkManifest({ ...whole, trees: undefined })).toThrow(/trees/);
@@ -82,7 +89,9 @@ describe('loadTerrain', () => {
     const onLoad = vi.fn();
     const onDrop = vi.fn();
     const load = options.load ?? files(options.tiles);
-    return loadTerrain({ terrain: TERRAIN, base: 'data/', limit: options.limit ?? 4, onLoad, onDrop, load }).then((terrain) => ({ terrain, onLoad, onDrop, load }));
+    // A picture is stood in for by its address.
+    const loadImage = options.loadImage ?? vi.fn(async (url, shrink) => (shrink ? { image: url, small: `${url} / ${shrink}` } : url));
+    return loadTerrain({ terrain: TERRAIN, ground: options.ground ?? GROUND, base: 'data/', limit: options.limit ?? 4, onLoad, onDrop, load, loadImage }).then((terrain) => ({ terrain, onLoad, onDrop, load, loadImage }));
   };
 
   test('starts with the coarse grid alone', async () => {
@@ -90,6 +99,39 @@ describe('loadTerrain', () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(terrain.heightAt(714900, 6166900)).toBeCloseTo(10);
     expect(terrain.count()).toEqual({ loaded: 0, loading: 0 });
+  });
+
+  test('fetches the picture of the whole area, and a copy with a pixel per tile', async () => {
+    const { terrain, loadImage } = await open();
+    expect(loadImage.mock.calls).toEqual([['data/ground/overview.webp', 125]]);
+    expect(await terrain.overview).toEqual({ image: 'data/ground/overview.webp', small: 'data/ground/overview.webp / 125' });
+  });
+
+  test('gives a tile the picture of its square, named by its corner in metres', async () => {
+    const { terrain, onLoad, loadImage } = await open();
+    terrain.want([[715, 6166]]);
+    await settle();
+    expect(loadImage.mock.calls[1]).toEqual(['data/ground/tiles/715000_6166000.webp']);
+    expect(onLoad.mock.calls[0][3]).toBe('data/ground/tiles/715000_6166000.webp');
+  });
+
+  test('shows a tile without its picture when there is none or it fails', async () => {
+    const loadImage = vi.fn(async (url, shrink) => {
+      if (!shrink) throw new Error('gone');
+      return { image: url, small: url };
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { terrain, onLoad } = await open({ loadImage });
+    terrain.want([[714, 6166], [715, 6167]]); // the second has no picture in the list
+    await settle();
+    expect(onLoad.mock.calls.map((call) => call[3])).toEqual([null, null]);
+    expect(loadImage).toHaveBeenCalledTimes(2);
+    expect(terrain.count()).toEqual({ loaded: 2, loading: 0 });
+    error.mockRestore();
+  });
+
+  test('refuses pictures that are not on the grid of the tiles', async () => {
+    await expect(open({ ground: { ...GROUND, tiles: { ...GROUND.tiles, size: 500 } } })).rejects.toThrow(/grid/);
   });
 
   test('gives sea level outside the terrain', async () => {

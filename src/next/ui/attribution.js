@@ -15,7 +15,7 @@ export const SOURCES = [
   { text: 'Trees from the tree register of Københavns Kommune', licence: 'CC BY 4.0' },
   { text: 'Tree heights and crowns computed from Danmarks Højdemodel, Klimadatastyrelsen', licence: 'CC BY 4.0' },
   { text: 'Building data from Bygnings- og Boligregistret (BBR)', licence: 'CC BY 4.0' },
-  { text: 'Footprints © OpenStreetMap contributors', licence: 'ODbL' },
+  { text: 'Ground map and footprints © OpenStreetMap contributors', licence: 'ODbL' },
   { text: '3D city model, preservation values and green roofs © Københavns Kommune', licence: 'CC BY 4.0' },
   { text: 'Road noise from Københavns Kommune', licence: 'CC0 1.0' },
 ];

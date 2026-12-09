@@ -15,6 +15,9 @@ Output:
                                                 the first frame
   public/data/ground/index.json                 the grid, the files with their sizes, the
                                                 palette and the attribution
+  public/data/manifest.json                     its "ground" entry: where the images are and
+                                                what ground each covers, read by the viewer
+                                                (scripts/manifest.py)
 
 Every image is north up: the first row of pixels is the northern edge, the first column
 the western edge. A pixel is a square of PIXEL metres, and pixel edges lie on whole metres.
@@ -41,6 +44,7 @@ from pyproj import Transformer
 from rasterio.transform import from_origin
 
 from common import AREA_UTM, RAW, ROOT
+from manifest import write_entry
 
 OUT = ROOT / "public" / "data" / "ground"
 
@@ -338,6 +342,31 @@ def save(pixels: np.ndarray, path) -> int:
     return path.stat().st_size
 
 
+def manifest_entry(index: dict) -> dict:
+    """What the viewer needs of index.json, with paths from the data folder."""
+    overview = index["overview"]
+    return {
+        "index": "ground/index.json",
+        "attribution": index["attribution"],
+        # Every image is north up and covers its bounds exactly: west, south, east, north.
+        "overview": {
+            "file": f"ground/{overview['file']}",
+            "bounds": overview["bounds"],
+            "pixel": overview["pixelSize"],
+            "width": overview["width"],
+            "height": overview["height"],
+        },
+        "tiles": {
+            "path": "ground/tiles/{west}_{south}.webp",
+            "size": index["tileSize"],
+            "pixel": index["pixelSize"],
+            "pixels": index["tilePixels"],
+            # South-west corners in metres.
+            "list": [[tile["west"], tile["south"]] for tile in index["tiles"]],
+        },
+    }
+
+
 def main() -> None:
     started = time.time()
     geometries, colours = shapes()
@@ -386,6 +415,7 @@ def main() -> None:
         "tiles": tiles,
     }
     (OUT / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+    write_entry("ground", manifest_entry(index))
 
     sizes = [tile["bytes"] for tile in tiles]
     largest = tiles[int(np.argmax(sizes))]

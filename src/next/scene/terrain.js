@@ -3,10 +3,16 @@
 // has a skirt hanging from its edge, which closes the cracks where a detailed
 // patch meets a coarse one. Beyond the last patch the ground goes on flat at
 // sea level, where the terrain data has been eased down to.
-import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+//
+// The ground image (scripts/build_ground.py) is draped on it: the picture of the
+// whole area on the coarse patches, and on each detailed tile its own picture at
+// a metre a pixel. A picture is placed by the ground it covers, so a tile whose
+// samples start 2 m in from the kilometre line starts 2 pixels into its picture.
+import { BufferAttribute, BufferGeometry, Group, LinearFilter, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { imageUv } from '../geo/grid.js';
 
-const GROUND_COLOUR = '#c8cdbf';
+const LAND_COLOUR = '#ebe8e1'; // the picture's own colour for land, drawn until the picture is here
 const SKIRT = 20; // metres the skirt hangs down
 const FLAT_REACH = 500000; // metres of flat ground beyond the terrain, out past the haze
 
@@ -49,13 +55,15 @@ function rimOf(n) {
 /**
  * Geometry for n x n samples of `grid`, starting at `row`, `column`. The slope
  * at the rim is taken from the grid's samples beyond the window where it has
- * them, so patches cut from one grid are lit alike where they meet.
+ * them, so patches cut from one grid are lit alike where they meet. `bounds` is
+ * the ground covered by the picture that is drawn on it.
  */
-function patchGeometry(grid, frame, row, column, n) {
+function patchGeometry(grid, frame, row, column, n, bounds) {
   const { heights, columns, rows, spacing, unit } = grid;
   const rim = rimOf(n);
   const position = new Float32Array((n * n + rim.length) * 3);
   const normal = new Float32Array(position.length);
+  const uv = new Float32Array((n * n + rim.length) * 2);
   for (let r = 0; r < n; r++) {
     const R = row + r;
     const north = Math.max(R - 1, 0);
@@ -75,6 +83,7 @@ function patchGeometry(grid, frame, row, column, n) {
       normal[at] = -eastward / length;
       normal[at + 1] = 1 / length;
       normal[at + 2] = northward / length;
+      uv.set(imageUv(bounds, grid.west + C * spacing, grid.north - R * spacing), (r * n + c) * 2);
     }
   }
   rim.forEach((vertex, k) => {
@@ -84,26 +93,31 @@ function patchGeometry(grid, frame, row, column, n) {
     position[to + 1] -= SKIRT;
     // Lit like the rim it hangs from, so it does not show as a dark line.
     normal.set(normal.subarray(from, from + 3), to);
+    uv.set(uv.subarray(vertex * 2, vertex * 2 + 2), (n * n + k) * 2);
   });
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(position, 3));
   geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
   geometry.setIndex(new BufferAttribute(indices(n), 1));
   geometry.computeBoundingSphere();
   return geometry;
 }
 
 // Flat ground at sea level around the box [west, south, east, north]: a square
-// frame, 8 triangles.
-function surroundGeometry(frame, [west, south, east, north]) {
+// frame, 8 triangles. It lies outside the picture that covers `bounds`, so all
+// of it is drawn in the colours of the picture's edge.
+function surroundGeometry(frame, [west, south, east, north], bounds) {
   const xs = [west - FLAT_REACH, west, east, east + FLAT_REACH];
   const ns = [north + FLAT_REACH, north, south, south - FLAT_REACH];
   const position = [];
+  const uv = [];
   for (const n of ns) {
     for (const e of xs) {
       const [x, z] = frame.toLocal(e, n);
       position.push(x, 0, z);
+      uv.push(...imageUv(bounds, e, n));
     }
   }
   const index = [];
@@ -117,72 +131,133 @@ function surroundGeometry(frame, [west, south, east, north]) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
   geometry.setAttribute('normal', new BufferAttribute(new Float32Array(16 * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   geometry.setIndex(index);
   return geometry;
 }
 
+// A picture as a texture. Its edge pixels go on beyond it, it is in screen
+// colours, and it is smoothed along the line of sight as well as across it, so
+// that roads seen at a low angle neither shimmer nor blur away.
+function textureOf(image, anisotropy) {
+  const texture = new Texture(image);
+  texture.colorSpace = SRGBColorSpace;
+  texture.flipY = false; // the picture comes with its southern edge first (data/terrain.js)
+  texture.anisotropy = anisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// The ground is matte everywhere: nothing of the sky shows in it.
+const groundMaterial = (map) => new MeshStandardMaterial({ color: map ? '#ffffff' : LAND_COLOUR, map, roughness: 1, metalness: 0 });
+
 /**
- * Adds the ground to `scene`, drawn from the coarse grid. `tiling` is from
- * geo/grid.js. Returns `show(kx, ky, grid)` to draw a square from its tile's
- * grid, and `hide(kx, ky)` to go back to the coarse patch.
+ * Adds the ground to `scene`, drawn from the coarse grid. `tiling` and `images`
+ * are from geo/grid.js, and `anisotropy` is how far the graphics card may smooth
+ * a picture seen at a low angle. Returns
+ *
+ *   show(kx, ky, grid, image)  draw a square from its tile's grid, with its picture
+ *   hide(kx, ky)               go back to the coarse patch
+ *   setOverview(pictures)      the picture of the whole area, { image, small }
+ *   count()                    how many pictures are drawn, for measuring
  */
-export function createTerrainScene({ scene, frame, tiling, coarse }) {
-  const material = new MeshStandardMaterial({ color: GROUND_COLOUR, roughness: 1, metalness: 0 });
+export function createTerrainScene({ scene, frame, tiling, images, coarse, anisotropy = 1 }) {
+  const size = images.size;
+  const whole = images.overview.bounds;
+  const material = groundMaterial(null);
+  const beyond = groundMaterial(null);
   const group = new Group();
   scene.add(group);
 
   const south = coarse.north - (coarse.rows - 1) * coarse.spacing;
   const east = coarse.west + (coarse.columns - 1) * coarse.spacing;
-  const surround = new Mesh(surroundGeometry(frame, [coarse.west, south, east, coarse.north]), material);
+  const surround = new Mesh(surroundGeometry(frame, [coarse.west, south, east, coarse.north], whole), beyond);
   surround.frustumCulled = false;
+  surround.receiveShadow = true;
   group.add(surround);
 
   // The coarse patches are one mesh, each patch a run of its triangles, so the
   // whole area is a handful of draw calls: the runs between the patches that
   // detailed tiles have replaced.
-  const squares = new Map(); // key -> { start, count, detail: Mesh or null }, in the mesh's order
+  // The terrain reaches further than the picture. A square outside it is drawn
+  // like the flat ground beyond, in the colours of the picture's edge.
+  const squares = new Map(); // key -> { start, count, plain, detail: Mesh or null }, in the mesh's order
   const patches = tiling.squares.map(([kx, ky]) => {
     const [w, , e, n] = tiling.bounds(kx, ky);
     const samples = Math.round((e - w) / coarse.spacing) + 1;
     const row = Math.round((coarse.north - n) / coarse.spacing);
     const column = Math.round((w - coarse.west) / coarse.spacing);
-    const geometry = patchGeometry(coarse, frame, row, column, samples);
+    const geometry = patchGeometry(coarse, frame, row, column, samples, whole);
     const count = geometry.index.count;
-    squares.set(tiling.key(kx, ky), { start: squares.size * count, count, detail: null });
+    const plain = (e + w) / 2 < whole[0] || (e + w) / 2 > whole[2] || n - size / 2 < whole[1] || n - size / 2 > whole[3];
+    squares.set(tiling.key(kx, ky), { start: squares.size * count, count, plain, detail: null });
     return geometry;
   });
-  const whole = new Mesh(mergeGeometries(patches), [material]);
-  whole.frustumCulled = false;
-  group.add(whole);
+  const materials = [material, beyond];
+  const coarseMesh = new Mesh(mergeGeometries(patches), materials);
+  coarseMesh.frustumCulled = false;
+  coarseMesh.receiveShadow = true;
+  group.add(coarseMesh);
 
   function drawCoarse() {
-    whole.geometry.clearGroups();
+    coarseMesh.geometry.clearGroups();
     let run = null;
-    for (const { start, count, detail } of squares.values()) {
+    for (const { start, count, plain, detail } of squares.values()) {
+      const materialIndex = plain ? 1 : 0;
       if (detail) run = null;
-      else if (run) run.count += count;
-      else whole.geometry.groups.push((run = { start, count, materialIndex: 0 }));
+      else if (run?.materialIndex === materialIndex) run.count += count;
+      else coarseMesh.geometry.groups.push((run = { start, count, materialIndex }));
     }
   }
   drawCoarse();
+
+  let pictures = 0;
 
   function hide(kx, ky) {
     const square = squares.get(tiling.key(kx, ky));
     if (!square?.detail) return;
     group.remove(square.detail);
     square.detail.geometry.dispose();
+    const { map } = square.detail.material;
+    if (!materials.includes(square.detail.material)) {
+      square.detail.material.dispose();
+      map.dispose();
+      map.image.close?.();
+      pictures--;
+    }
     square.detail = null;
     drawCoarse();
   }
 
   return {
-    show(kx, ky, grid) {
+    show(kx, ky, grid, image) {
       hide(kx, ky);
       const square = squares.get(tiling.key(kx, ky));
-      square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns), material);
+      // Without a picture of its own, a tile shows its part of the whole area's.
+      const bounds = image ? images.bounds(kx * size, ky * size) : whole;
+      const shared = square.plain ? beyond : material;
+      square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns, bounds), image ? groundMaterial(textureOf(image, anisotropy)) : shared);
+      square.detail.receiveShadow = true;
+      if (image) pictures++;
       group.add(square.detail);
       drawCoarse();
     },
     hide,
+
+    setOverview({ image, small }) {
+      material.map = textureOf(image, anisotropy);
+      // Beyond the area there is no picture. The ground there takes the colours
+      // of the picture's edge, from a copy with a pixel per tile: sea stays sea
+      // and land stays land, with nothing in it that could be taken for a street.
+      beyond.map = textureOf(small, 1);
+      beyond.map.generateMipmaps = false;
+      beyond.map.minFilter = LinearFilter;
+      for (const each of [material, beyond]) {
+        each.color.set('#ffffff');
+        each.needsUpdate = true;
+      }
+    },
+
+    count: () => ({ pictures, overview: material.map !== null }),
   };
 }

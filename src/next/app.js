@@ -30,7 +30,8 @@ const DATA = `${import.meta.env.BASE_URL}data/`;
 // Where the legacy viewer opens.
 const START = '#15.3/55.6632/12.5743/-17/60';
 
-const MAX_TILES = 48; // detailed terrain tiles kept; each is a square kilometre
+const MAX_TILES = 48; // detailed terrain tiles kept; each is a square kilometre, with its picture
+const MAX_ANISOTROPY = 8; // samples along the line of sight for the ground's picture at a low angle
 // Detailed tiles are loaded within this many metres of the point looked at: more
 // from further away, up to a limit. From high up the coarse grid is all it takes.
 const detailRadius = (distance) => (distance > 8000 ? 0 : Math.min(Math.max(distance * 1.5, 1500), 3000));
@@ -57,15 +58,29 @@ async function start() {
   let ground = null;
   const terrain = await loadTerrain({
     terrain: manifest.terrain,
+    ground: manifest.ground,
     base: DATA,
     limit: MAX_TILES,
-    onLoad(kx, ky, grid) {
-      ground.show(kx, ky, grid);
+    onLoad(kx, ky, grid, image) {
+      ground.show(kx, ky, grid, image);
       invalidate();
     },
     onDrop: (kx, ky) => ground.hide(kx, ky),
   });
-  ground = createTerrainScene({ scene, frame, tiling: terrain.tiling, coarse: terrain.coarse });
+  ground = createTerrainScene({
+    scene,
+    frame,
+    tiling: terrain.tiling,
+    images: terrain.images,
+    coarse: terrain.coarse,
+    anisotropy: Math.min(MAX_ANISOTROPY, renderer.capabilities.getMaxAnisotropy()),
+  });
+  terrain.overview
+    .then((pictures) => {
+      ground.setOverview(pictures);
+      invalidate();
+    })
+    .catch((error) => console.error(error));
 
   let city = null;
   const buildings = loadBuildings({
@@ -154,7 +169,7 @@ async function start() {
   connectBuilding(document.getElementById('building'), state);
 
   // Handy in the browser console.
-  window.app = { state, manifest, frame, terrain, frames, buildings, city, picking, drawn, renderer, scene, invalidate, info: renderer.info };
+  window.app = { state, manifest, frame, terrain, ground, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
 }
 
 start().catch((error) => {

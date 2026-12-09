@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { createTiling, heightIn } from './grid.js';
+import { createImageTiling, createTiling, heightIn, imageUv } from './grid.js';
 
 // A small version of the real layout: 3 x 2 km, tiles of 5 x 5 samples at 250 m,
 // samples half a pixel in from the kilometre lines.
@@ -87,5 +88,62 @@ describe('the tiling', () => {
     expect(tiling.near(714500, 6167500, 100)).toEqual([]);
     expect(tiling.near(715500, 6167000, 5000)).toHaveLength(4);
     expect(tiling.near(700000, 6100000, 3000)).toEqual([]);
+  });
+});
+
+describe('the ground images', () => {
+  const GROUND = {
+    overview: { file: 'ground/overview.webp', bounds: [714000, 6166000, 717000, 6168000], pixel: 8 },
+    tiles: { path: 'ground/tiles/{west}_{south}.webp', size: 1000, pixel: 1, pixels: 1000, list: [[714000, 6166000], [715000, 6167000]] },
+  };
+  const images = createImageTiling(GROUND);
+
+  test('names an image by its south-west corner in metres', () => {
+    expect(images.has(714000, 6166000)).toBe(true);
+    expect(images.has(715000, 6166000)).toBe(false);
+    expect(images.file(715000, 6167000)).toBe('ground/tiles/715000_6167000.webp');
+    expect(images.bounds(715000, 6167000)).toEqual([715000, 6167000, 716000, 6168000]);
+    expect(images.overview).toEqual({ file: 'ground/overview.webp', bounds: [714000, 6166000, 717000, 6168000] });
+  });
+
+  test('places a point from the western and southern edges, not mirrored', () => {
+    const bounds = images.bounds(715000, 6167000);
+    expect(imageUv(bounds, 715000, 6167000)).toEqual([0, 0]);
+    expect(imageUv(bounds, 716000, 6168000)).toEqual([1, 1]);
+    // A quarter of the way east and three quarters of the way north.
+    expect(imageUv(bounds, 715250, 6167750)).toEqual([0.25, 0.75]);
+    expect(imageUv(images.overview.bounds, 714750, 6167000)).toEqual([0.25, 0.5]);
+  });
+
+  test("a terrain tile's samples start 2 m into its image and end 2 m past it", () => {
+    const tiling = createTiling(TERRAIN);
+    const [west, south, east, north] = tiling.bounds(715, 6167);
+    const bounds = images.bounds(715 * 1000, 6167 * 1000);
+    expect(imageUv(bounds, west, south)).toEqual([0.002, 0.002]);
+    const [u, v] = imageUv(bounds, east, north);
+    expect(u).toBeCloseTo(1.002);
+    expect(v).toBeCloseTo(1.002);
+  });
+
+  // The manifest in the repository: the images are on the terrain tiles' kilometre grid.
+  test('the real images cover the squares of the real terrain', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../../../public/data/manifest.json', import.meta.url), 'utf8'));
+    const real = createImageTiling(manifest.ground);
+    const tiling = createTiling(manifest.terrain);
+    expect(real.size).toBe(manifest.terrain.tiles.size);
+    expect(manifest.ground.tiles.pixels * manifest.ground.tiles.pixel).toBe(real.size);
+    // The terrain reaches 2 km further than the map area, and the images cover the area.
+    const [west, south, east, north] = manifest.area;
+    for (const [kx, ky] of manifest.terrain.tiles.list) {
+      const inside = kx * real.size >= west && kx * real.size < east && ky * real.size >= south && ky * real.size < north;
+      expect(real.has(kx * real.size, ky * real.size)).toBe(inside);
+    }
+    expect(real.overview.bounds).toEqual(manifest.area);
+    // The point 500.5 m east and 0.5 m south of a square's north-west corner is the
+    // middle of pixel 500 in the image's first row.
+    const [kx, ky] = tiling.squareAt(723500.5, 6175999.5);
+    const [u, v] = imageUv(real.bounds(kx * real.size, ky * real.size), 723500.5, 6175999.5);
+    expect(Math.floor(u * manifest.ground.tiles.pixels)).toBe(500);
+    expect(Math.floor((1 - v) * manifest.ground.tiles.pixels)).toBe(0);
   });
 });
