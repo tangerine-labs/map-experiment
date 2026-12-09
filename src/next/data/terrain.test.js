@@ -17,6 +17,15 @@ const TERRAIN = {
   },
 };
 
+const BUILDINGS = {
+  levels: {
+    coarse: { size: 2000, mesh: 'buildings/coarse/{east}_{north}.glb', list: 'buildings/coarse/{east}_{north}.json', tiles: [[714000, 6166000]] },
+    detail: { size: 500, mesh: 'buildings/detail/{east}_{north}.glb', list: 'buildings/detail/{east}_{north}.json', tiles: [[714000, 6166000]] },
+  },
+};
+
+const TREES = { index: 'trees/index.json', file: 'trees/trees.bin', count: 3, record_bytes: 125 };
+
 const bytes = (values) => {
   const view = new DataView(new ArrayBuffer(values.length * 2));
   values.forEach((value, i) => view.setInt16(i * 2, value, true));
@@ -48,15 +57,23 @@ describe('parseHeights', () => {
 });
 
 describe('checkManifest', () => {
+  const whole = { crs: 'EPSG:25832', terrain: TERRAIN, buildings: BUILDINGS, trees: TREES };
+
   test('accepts the layout the viewer reads', () => {
-    const manifest = { crs: 'EPSG:25832', terrain: TERRAIN };
-    expect(checkManifest(manifest)).toBe(manifest);
+    expect(checkManifest(whole)).toBe(whole);
   });
 
   test('refuses another projection or encoding', () => {
-    expect(() => checkManifest({ crs: 'EPSG:3857', terrain: TERRAIN })).toThrow(/EPSG:3857/);
-    expect(() => checkManifest({ crs: 'EPSG:25832', terrain: { encoding: { type: 'float32', endian: 'little' } } })).toThrow();
+    expect(() => checkManifest({ ...whole, crs: 'EPSG:3857' })).toThrow(/EPSG:3857/);
+    expect(() => checkManifest({ ...whole, terrain: { encoding: { type: 'float32', endian: 'little' } } })).toThrow(/terrain/);
     expect(() => checkManifest(undefined)).toThrow();
+  });
+
+  test('refuses a manifest without the buildings or the trees', () => {
+    expect(() => checkManifest({ ...whole, buildings: undefined })).toThrow(/buildings/);
+    expect(() => checkManifest({ ...whole, buildings: { levels: { coarse: BUILDINGS.levels.coarse } } })).toThrow(/buildings/);
+    expect(() => checkManifest({ ...whole, trees: undefined })).toThrow(/trees/);
+    expect(() => checkManifest({ ...whole, trees: { ...TREES, count: 0 } })).toThrow(/trees/);
   });
 });
 

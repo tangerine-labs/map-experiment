@@ -24,7 +24,6 @@ AREA_UTM = (716000, 6168000, 730000, 6183000)
 # coordinates small enough for the graphics card's 32-bit numbers.
 ORIGIN_UTM = (723000, 6175000)
 
-
 def env(name: str) -> str:
     """Read a credential from the environment or the project's .env file."""
     if name not in os.environ:

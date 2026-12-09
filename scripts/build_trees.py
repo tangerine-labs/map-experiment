@@ -21,7 +21,7 @@ surface. The crown's lower edge is therefore assumed (see CROWN_BASE).
 Inputs:
   data/raw/kk/trae_basis.geojson  the tree register        (scripts/fetch_kk.py)
   data/derived/buildings.parquet  footprints, masked out   (scripts/build_buildings.py)
-  public/tiles/terrain/14/        the ground the viewer draws (scripts/build_terrain.py)
+  public/data/terrain/            the ground the viewer draws (scripts/build_heights.py)
   DHM surface and terrain at 0.4 m, cached in data/raw/dhm/ by scripts/build_roofs.py;
   tiles that script did not need are fetched here (DATAFORDELER_API_KEY in .env).
 
@@ -30,6 +30,7 @@ Output:
   public/data/trees/trees.bin    the same trees as fixed-width binary records
   public/data/trees/index.json   the layout of those records, the tables their text
                                  fields point into, and the sources and licences
+  public/data/manifest.json      gets a "trees" entry that says where those two are
 
 Run with:  uv run scripts/build_trees.py
 """
@@ -44,19 +45,17 @@ import numpy as np
 import pandas as pd
 import rasterio.features
 import shapely
-from PIL import Image
-from pyproj import Transformer
 from rasterio.transform import from_origin
 from scipy.ndimage import distance_transform_edt, grey_closing, median_filter
 
 from build_buildings import DHM_CACHE, TILE
 from build_roofs import PIXELS, RES, height_above_ground
 from common import AREA_UTM, DERIVED, RAW, ROOT
+from ground import ground_level
+from manifest import write_entry
 
 OUT = ROOT / "public" / "data" / "trees"
-TERRAIN = ROOT / "public" / "tiles" / "terrain"
-TERRAIN_ZOOM = 14  # the finest zoom scripts/build_terrain.py writes
-WORLD = 20037508.342789244  # half the Web Mercator world width, in metres
+DATA = ROOT / "public" / "data"
 
 REACH = 12.0  # metres; the widest crown radius looked for
 WINDOW = round(REACH / RES)  # pixels from a tree to the edge of the window read around it
@@ -346,40 +345,13 @@ def measure_all(trees: gpd.GeoDataFrame, only_tiles=None) -> tuple[np.ndarray, d
     return found, out
 
 
-def ground_height(east: np.ndarray, north: np.ndarray) -> np.ndarray:
-    """Metres above sea level under each point, read from the viewer's terrain tiles
-    so that a tree stands on the ground as it is drawn."""
-    mx, my = Transformer.from_crs(25832, 3857, always_xy=True).transform(east, north)
-    pixel = 2 * WORLD / 2**TERRAIN_ZOOM / 256
-    # In pixels of the whole world at this zoom, measured to pixel centres.
-    col, row = (mx + WORLD) / pixel - 0.5, (WORLD - my) / pixel - 0.5
-    x0, x1 = int(col.min() // 256), int((col.max() + 1) // 256)
-    y0, y1 = int(row.min() // 256), int((row.max() + 1) // 256)
-    metres = np.zeros(((y1 - y0 + 1) * 256, (x1 - x0 + 1) * 256), dtype=np.float32)
-    for x in range(x0, x1 + 1):
-        for y in range(y0, y1 + 1):
-            path = TERRAIN / str(TERRAIN_ZOOM) / str(x) / f"{y}.png"
-            if not path.exists():
-                raise SystemExit(f"{path} is missing. Run scripts/build_terrain.py first.")
-            rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.int64)
-            # Mapbox Terrain-RGB, in steps of 0.1 m.
-            tile = -10000 + (rgb[..., 0] * 65536 + rgb[..., 1] * 256 + rgb[..., 2]) * 0.1
-            metres[(y - y0) * 256 : (y - y0 + 1) * 256, (x - x0) * 256 : (x - x0 + 1) * 256] = tile
-    col, row = col - x0 * 256, row - y0 * 256
-    c0, r0 = np.floor(col).astype(int), np.floor(row).astype(int)
-    fc, fr = col - c0, row - r0
-    top = metres[r0, c0] * (1 - fc) + metres[r0, c0 + 1] * fc
-    bottom = metres[r0 + 1, c0] * (1 - fc) + metres[r0 + 1, c0 + 1] * fc
-    return top * (1 - fr) + bottom * fr
-
-
 # --- The binary table -----------------------------------------------------------
 
 # name: (type, count, metres or other unit per stored unit, unit, what it is)
 FIELDS = {
     "x": ("u4", 1, 0.01, "m", "Easting, EPSG:25832, less origin[0]. From the register."),
     "y": ("u4", 1, 0.01, "m", "Northing, EPSG:25832, less origin[1]. From the register."),
-    "ground": ("i2", 1, 0.01, "m", "Ground under the tree above sea level (DVR90), from the terrain tiles."),
+    "ground": ("i2", 1, 0.01, "m", "Ground under the tree above sea level (DVR90), from the viewer's height grids."),
     "h": ("u2", 1, 0.01, "m", "Height above ground. Measured where the lidar flag is set, else the 4.5 m of a newly planted tree."),
     "crown_r": ("u2", 1, 0.01, "m", "Crown radius: of the circle with the crown's area. Measured where lidar is set, else 0.9 m."),
     "trunk_r": ("u1", 1, 0.01, "m", "Trunk radius. Assumed from the height (0.02 h + 0.12 m, between 0.2 and 0.6), not measured."),
@@ -522,6 +494,7 @@ def write_binary(table: gpd.GeoDataFrame, trees: gpd.GeoDataFrame, profile: np.n
         "sources": SOURCES,
     }
     (OUT / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1) + "\n")
+    write_entry("trees", {"index": "trees/index.json", "file": "trees/trees.bin", "count": n, "record_bytes": RECORD.itemsize})
     print(f"wrote {n} records of {RECORD.itemsize} bytes to public/data/trees/trees.bin ({n * RECORD.itemsize / 1e6:.1f} MB)")
 
 
@@ -564,7 +537,7 @@ def main() -> None:
             "lean_e": np.round(lean[:, 0], 1), "lean_n": np.round(lean[:, 1], 1),
             "top_e": np.round(top_lean[:, 0], 1), "top_n": np.round(top_lean[:, 1], 1),
             "conifer": look["conifer"], "leaf": look["leaf"], "bark": look["bark"],
-            "ground": np.round(ground_height(trees.geometry.x.values, trees.geometry.y.values), 2),
+            "ground": np.round(ground_level(trees.geometry.x.values, trees.geometry.y.values), 2),
         },
         geometry=trees.geometry.values,
         crs=25832,

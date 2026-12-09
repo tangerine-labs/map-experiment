@@ -989,5 +989,11 @@
         ]
       }
     }
+  },
+  "trees": {
+    "index": "trees/index.json",
+    "file": "trees/trees.bin",
+    "count": 74604,
+    "record_bytes": 125
   }
 }

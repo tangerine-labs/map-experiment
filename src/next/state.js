@@ -9,6 +9,7 @@
 //   hover     the id of the building under the pointer, or null
 //   selected  the building that was clicked, { id, properties }, or null;
 //             `properties` is null until its details have been read
+//   trees     whether the trees are drawn
 
 export function createStore(initial) {
   let state = initial;

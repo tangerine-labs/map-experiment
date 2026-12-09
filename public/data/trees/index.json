@@ -35,7 +35,7 @@
    "count": 1,
    "scale": 0.01,
    "unit": "m",
-   "about": "Ground under the tree above sea level (DVR90), from the terrain tiles."
+   "about": "Ground under the tree above sea level (DVR90), from the viewer's height grids."
   },
   {
    "name": "h",

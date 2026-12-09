@@ -12,6 +12,8 @@ const LICENCES = {
  */
 export const SOURCES = [
   { text: 'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
+  { text: 'Trees from the tree register of Københavns Kommune', licence: 'CC BY 4.0' },
+  { text: 'Tree heights and crowns computed from Danmarks Højdemodel, Klimadatastyrelsen', licence: 'CC BY 4.0' },
   { text: 'Building data from Bygnings- og Boligregistret (BBR)', licence: 'CC BY 4.0' },
   { text: 'Footprints © OpenStreetMap contributors', licence: 'ODbL' },
   { text: '3D city model, preservation values and green roofs © Københavns Kommune', licence: 'CC BY 4.0' },

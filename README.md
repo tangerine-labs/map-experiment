@@ -20,9 +20,9 @@ The built tiles are in the repository, so the viewer runs without any of the dat
 ## The three.js viewer
 
 A second viewer is being built at `/next.html`, drawn with [three.js](https://threejs.org) alone:
-no map library and no basemap from elsewhere. So far it shows the ground and the buildings under
-a computed sky. It reads and writes the same URL hash as the viewer above, so a link opens the same
-view in either.
+no map library and no basemap from elsewhere. So far it shows the ground, the buildings and the
+municipality's trees under a computed sky. It reads and writes the same URL hash as the viewer
+above, so a link opens the same view in either.
 
 Every building is real triangles with one material, whether its shape comes from the city model or
 from its footprint and the lidar's roof levels. Nothing is drawn on a building that is not in the
@@ -41,11 +41,11 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | --- | --- |
 | `src/next/app.js` | Wiring only |
 | `src/next/state.js` | The one store that the scene and the interface share |
-| `src/next/geo/` | Projection, tile grid, zoom and URL hash: pure functions, with tests |
+| `src/next/geo/` | Projection, tile grid, zoom and URL hash, the shape of a tree: pure functions, with tests |
 | `src/next/modes.js`, `materials.js` | Colour modes and building materials: data and pure functions, with tests |
-| `src/next/data/` | Loading the manifest, the terrain's height tiles and the building tiles; height lookup; the tile store they share |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, picking. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, compass, scale, URL hash, colour menu and legend, building details. Never imports three |
+| `src/next/data/` | Loading the manifest, the terrain's height tiles, the building tiles and the table of trees; height lookup; the tile store they share |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, picking. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, layer switches, compass, scale, URL hash, colour menu and legend, building details. Never imports three |
 
 ```sh
 npm test         # unit tests
@@ -56,6 +56,17 @@ npx --yes --package playwright node tests/smoke.mjs
 The second command needs Chrome on the machine and nothing installed in the project; it checks
 that buildings are drawn, hovered, clicked and recoloured, that nothing is drawn while nothing
 changes, and that no request leaves the server.
+
+**Trees.** All 74,604 trees of the municipal register are drawn, from one table
+(`public/data/trees/`, 9.3 MB, about 5 MB compressed). The 62,084 that the lidar shows each have
+a measured crown: how far it reaches in 12 directions at 6 heights. Near the point looked at, each
+of those is drawn with exactly that outline, closed at its measured height, on a trunk that leans
+the way its crown does. Further off, a tree is a simple crown of its measured height and width,
+and from two kilometres a pyramid of four triangles. The switch is made by triangle count, at most
+about 600,000 for all trees, so it comes sooner in a dense park. Three things are not measured:
+the crown's underside, which the lidar cannot see and which is drawn as a shallow bowl in to the
+trunk; the trunk's thickness; and the leaf and bark colours, which go by genus. The 12,520 trees
+the lidar does not show are drawn as newly planted ones, from the register alone.
 
 ## Data
 
@@ -162,4 +173,5 @@ npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; 
 | `scripts/build_heights.py` | Writes the same terrain, levelled under the buildings on its own grid, as height grids in UTM for the three.js viewer: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and the terrain's entry in `public/data/manifest.json` |
 | `scripts/build_building_tiles.py` | Writes every building as triangles for the three.js viewer, standing on the ground of those height grids: binary glTF tiles with a list of their buildings in `public/data/buildings/`, and the buildings' entry in the manifest |
 | `scripts/check_building_tiles.py` | Checks those tiles against the data they were built from (`--validator` also runs the Khronos glTF validator) |
+| `scripts/build_trees.py` | Measures every tree of the municipal register in the 0.4 m lidar surface, stands it on the ground of those height grids and writes `data/derived/trees.parquet`, the table `public/data/trees/trees.bin` with its description `index.json`, and the trees' entry in `manifest.json` |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |

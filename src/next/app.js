@@ -5,6 +5,7 @@ import './style.css';
 import { loadBuildings } from './data/buildings.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
+import { loadTrees } from './data/trees.js';
 import { createFrame, gridConvergence } from './geo/projection.js';
 import { viewRange } from './geo/view.js';
 import { DEFAULT_MODE } from './modes.js';
@@ -14,11 +15,13 @@ import { createPicking } from './scene/picking.js';
 import { createRenderer } from './scene/renderer.js';
 import { createSky } from './scene/sky.js';
 import { createTerrainScene } from './scene/terrain.js';
+import { createTreeScene } from './scene/trees.js';
 import { createStore } from './state.js';
 import { showAttribution } from './ui/attribution.js';
 import { connectBuilding } from './ui/building.js';
 import { connectCompass } from './ui/compass.js';
 import { cameraFromHash, connectHash } from './ui/hash.js';
+import { connectLayers } from './ui/layers.js';
 import { connectModes } from './ui/modes.js';
 import { connectScale } from './ui/scale.js';
 
@@ -42,7 +45,7 @@ const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(di
 async function start() {
   const manifest = await loadManifest(DATA);
   const frame = createFrame(manifest.origin);
-  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null });
+  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null, trees: true });
 
   const { renderer, scene, invalidate, beforeDraw, setCamera, frames, drawn } = createRenderer({
     canvas: document.getElementById('scene'),
@@ -110,7 +113,9 @@ async function start() {
   // Follow the view: haze at the right distance, detailed ground around the
   // point looked at.
   let seen = null;
-  const follow = ({ camera: view }) => {
+  let forest = null;
+  const follow = ({ camera: view, trees }) => {
+    forest?.show(trees);
     if (view === seen) return;
     seen = view;
     const range = viewRange(view.distance);
@@ -121,13 +126,27 @@ async function start() {
     const shapes = buildingRadius(view.distance);
     buildings.want({ east, north, coarseRadius: range.fogFar, detailRadius: shapes });
     city.setDetail(shapes > 0);
+    forest?.look(view, camera);
   };
   state.subscribe(follow);
   follow(state.get());
 
   setCamera(camera);
 
+  // The trees arrive after the ground is on screen.
+  loadTrees({ trees: manifest.trees, base: DATA })
+    .then((table) => {
+      forest = createTreeScene({ scene, frame, table, invalidate });
+      beforeDraw(forest.step);
+      forest.show(state.get().trees);
+      forest.look(state.get().camera, camera);
+      invalidate();
+      window.app.trees = forest;
+    })
+    .catch((error) => console.error(error));
+
   showAttribution(document.getElementById('attribution'));
+  connectLayers(document.getElementById('layers'), state);
   connectCompass(document.getElementById('compass'), state);
   connectScale(document.getElementById('scale'), state);
   connectHash(state);
@@ -135,7 +154,7 @@ async function start() {
   connectBuilding(document.getElementById('building'), state);
 
   // Handy in the browser console.
-  window.app = { state, manifest, frame, terrain, frames, buildings, city, picking, drawn, renderer, scene, invalidate };
+  window.app = { state, manifest, frame, terrain, frames, buildings, city, picking, drawn, renderer, scene, invalidate, info: renderer.info };
 }
 
 start().catch((error) => {

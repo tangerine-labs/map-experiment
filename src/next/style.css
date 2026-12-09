@@ -242,4 +242,19 @@ body {
   display: inline-block;
   margin-top: 6px;
   font-size: 11px;
+/* The layer switches, at the foot of the panel. */
+#layers {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+#layers label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
+#layers input {
+  margin: 0;
 }
