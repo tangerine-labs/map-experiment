@@ -1,5 +1,5 @@
-// The manifest written by scripts/build_heights.py: where the data is and how
-// it is laid out.
+// The manifest written by the data scripts (build_heights.py the terrain,
+// build_trees.py the trees): where the data is and how it is laid out.
 
 const CRS = 'EPSG:25832';
 
@@ -9,6 +9,10 @@ export function checkManifest(manifest) {
   const encoding = manifest.terrain?.encoding;
   if (encoding?.type !== 'int16' || encoding.endian !== 'little') {
     throw new Error('The terrain heights are not little-endian 16-bit integers');
+  }
+  const trees = manifest.trees;
+  if (typeof trees?.index !== 'string' || typeof trees.file !== 'string' || !(trees.count > 0) || !(trees.record_bytes > 0)) {
+    throw new Error('The manifest does not say where the trees are');
   }
   return manifest;
 }

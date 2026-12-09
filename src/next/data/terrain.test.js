@@ -17,6 +17,8 @@ const TERRAIN = {
   },
 };
 
+const TREES = { index: 'trees/index.json', file: 'trees/trees.bin', count: 3, record_bytes: 125 };
+
 const bytes = (values) => {
   const view = new DataView(new ArrayBuffer(values.length * 2));
   values.forEach((value, i) => view.setInt16(i * 2, value, true));
@@ -49,12 +51,14 @@ describe('parseHeights', () => {
 
 describe('checkManifest', () => {
   test('accepts the layout the viewer reads', () => {
-    const manifest = { crs: 'EPSG:25832', terrain: TERRAIN };
+    const manifest = { crs: 'EPSG:25832', terrain: TERRAIN, trees: TREES };
     expect(checkManifest(manifest)).toBe(manifest);
   });
 
   test('refuses another projection or encoding', () => {
-    expect(() => checkManifest({ crs: 'EPSG:3857', terrain: TERRAIN })).toThrow(/EPSG:3857/);
+    expect(() => checkManifest({ crs: 'EPSG:3857', terrain: TERRAIN, trees: TREES })).toThrow(/EPSG:3857/);
+    expect(() => checkManifest({ crs: 'EPSG:25832', terrain: TERRAIN })).toThrow(/trees/);
+    expect(() => checkManifest({ crs: 'EPSG:25832', terrain: TERRAIN, trees: { ...TREES, count: 0 } })).toThrow(/trees/);
     expect(() => checkManifest({ crs: 'EPSG:25832', terrain: { encoding: { type: 'float32', endian: 'little' } } })).toThrow();
     expect(() => checkManifest(undefined)).toThrow();
   });
