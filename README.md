@@ -34,6 +34,11 @@ building are those of the viewer above, plus the wall and roof material from the
 which also sets how each surface takes the light: glass and metal mirror the sky, brick, wood and
 thatch are matte.
 
+The municipal overlays can be switched on in it: boundaries and plans as outlines that follow the
+ground, with their names, and city inventory as dots. A click shows the same details as in the
+viewer above. Each overlay's file is fetched when it is first switched on. The areas are not
+tinted, and municipal trees are not in the list: they are to be drawn as trees.
+
 It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
 area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
 here; the compass and the bearing in the URL are true, and the geometry is left on the grid.
@@ -41,6 +46,7 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | Folder | Holds |
 | --- | --- |
 | `src/next/app.js` | Wiring only |
+| `src/next/overlays.js` | Wiring for the overlays, their names and the popup |
 | `src/next/state.js` | The one store that the scene and the interface share |
 | `src/next/geo/` | Projection, tile grid, zoom, framing and URL hash, the shape of a tree, the sky's colours and the box the shadows cover: pure functions, with tests |
 | `src/next/modes.js`, `materials.js` | Colour modes and building materials: data and pure functions, with tests |

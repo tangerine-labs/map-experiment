@@ -13,6 +13,12 @@
 //             where `properties` is null until the building's details have
 //             been read, or { kind: 'tree', id }
 //   trees     whether the trees are drawn
+//
+// Added by overlays.js:
+//   overlays       ids of the overlays that are switched on
+//   overlayErrors  { id: message } for those that could not be loaded
+//   labels         names on the map: [{ key, text, colour, position: [x, y, z] }]
+//   selection      what the popup shows: { anchor: [x, y, z], sections, overlays }, or null
 
 export function createStore(initial) {
   let state = initial;
