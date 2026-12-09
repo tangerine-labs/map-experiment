@@ -7,6 +7,9 @@
 // year, save, listed, db, green, rm, wall, roofing; null where unknown.
 import { ROOF, ROOF_MATERIALS, WALL_MATERIALS, materialOf } from './materials.js';
 
+/** The properties the modes read. */
+export const PROPERTIES = ['h', 'year', 'save', 'listed', 'db', 'green', 'rm', 'wall', 'roofing'];
+
 export const UNKNOWN_COLOUR = '#c4c4c4';
 export const HIGHLIGHT_COLOUR = '#4b8bd6'; // the building under the pointer, and the one clicked
 

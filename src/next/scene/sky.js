@@ -8,13 +8,13 @@ import { Sky } from 'three/addons/objects/Sky.js';
 const SUN_ELEVATION = 35;
 const SUN_AZIMUTH = 215;
 
-const EXPOSURE = 0.5; // the sky model is far brighter than a screen
+const EXPOSURE = 0.45; // the sky model is far brighter than a screen
 const SUN_COLOUR = '#fff4e0';
-const SUN_STRENGTH = 3.5;
+const SUN_STRENGTH = 3;
 const SKY_COLOUR = '#dfe9f2'; // light from the sky, and
 const BOUNCE_COLOUR = '#a39f96'; // from the ground, on what the sun does not reach
-const AMBIENT_STRENGTH = 1.4;
-const REFLECTION_STRENGTH = 0.15;
+const AMBIENT_STRENGTH = 0.5;
+const REFLECTION_STRENGTH = 0.35; // of the sky in every surface: it lights them, and the smooth ones mirror it
 const HAZE_COLOUR = '#e9eff2'; // the sky's own colour at the horizon, so the ground fades into it
 const SKY_SIZE = 1e6; // metres; only has to hold the camera
 

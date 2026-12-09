@@ -8,7 +8,7 @@ export const WALL = 0;
 export const ROOF = 1;
 
 const FIBRE_CEMENT = { colour: '#b5b3ab', roughness: 0.8, metalness: 0 };
-const METAL = { colour: '#8f979c', roughness: 0.4, metalness: 0.6 };
+const METAL = { colour: '#8f979c', roughness: 0.4, metalness: 0.5 };
 const PLASTIC = { colour: '#dcdcd6', roughness: 0.5, metalness: 0 };
 const GLASS = { colour: '#6f8f9c', roughness: 0.08, metalness: 0 };
 

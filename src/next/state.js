@@ -5,6 +5,10 @@
 //             degrees, metres from it to the camera, degrees from straight down,
 //             and the compass direction looked in, clockwise from true north
 //   viewport  { width, height } of the canvas in CSS pixels
+//   mode      the colour mode of the buildings, an id from modes.js
+//   hover     the id of the building under the pointer, or null
+//   selected  the building that was clicked, { id, properties }, or null;
+//             `properties` is null until its details have been read
 
 export function createStore(initial) {
   let state = initial;

@@ -2,18 +2,24 @@
 // them through the store. The scene never touches the page outside its canvas,
 // and the interface never touches three.
 import './style.css';
+import { loadBuildings } from './data/buildings.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
 import { createFrame, gridConvergence } from './geo/projection.js';
 import { viewRange } from './geo/view.js';
+import { DEFAULT_MODE } from './modes.js';
+import { createBuildingScene } from './scene/buildings.js';
 import { createCamera } from './scene/camera.js';
+import { createPicking } from './scene/picking.js';
 import { createRenderer } from './scene/renderer.js';
 import { createSky } from './scene/sky.js';
 import { createTerrainScene } from './scene/terrain.js';
 import { createStore } from './state.js';
 import { showAttribution } from './ui/attribution.js';
+import { connectBuilding } from './ui/building.js';
 import { connectCompass } from './ui/compass.js';
 import { cameraFromHash, connectHash } from './ui/hash.js';
+import { connectModes } from './ui/modes.js';
 import { connectScale } from './ui/scale.js';
 
 const DATA = `${import.meta.env.BASE_URL}data/`;
@@ -26,12 +32,19 @@ const MAX_TILES = 48; // detailed terrain tiles kept; each is a square kilometre
 // from further away, up to a limit. From high up the coarse grid is all it takes.
 const detailRadius = (distance) => (distance > 8000 ? 0 : Math.min(Math.max(distance * 1.5, 1500), 3000));
 
+// Building tiles kept: every coarse one there is, and detailed ones of 500 m.
+const MAX_BUILDING_TILES = { coarse: 64, detail: 120 };
+const BUILDING_FETCHES = { coarse: 2, detail: 4 }; // at a time
+// Buildings get their real shape within this many metres of the point looked at.
+// From far away they are the coarse tiles' blocks, which is all that can be seen.
+const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(distance * 2, 1000), 2500));
+
 async function start() {
   const manifest = await loadManifest(DATA);
   const frame = createFrame(manifest.origin);
-  const state = createStore({ camera: null, viewport: { width: 1, height: 1 } });
+  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null });
 
-  const { renderer, scene, invalidate, beforeDraw, setCamera, frames } = createRenderer({
+  const { renderer, scene, invalidate, beforeDraw, setCamera, frames, drawn } = createRenderer({
     canvas: document.getElementById('scene'),
     state,
   });
@@ -51,6 +64,21 @@ async function start() {
   });
   ground = createTerrainScene({ scene, frame, tiling: terrain.tiling, coarse: terrain.coarse });
 
+  let city = null;
+  const buildings = loadBuildings({
+    buildings: manifest.buildings,
+    base: DATA,
+    limits: MAX_BUILDING_TILES,
+    concurrency: BUILDING_FETCHES,
+    onLoad: (level, key, tile) => city.show(level, key, tile).catch((error) => console.error(error)),
+    onDrop: (level, key) => city.hide(level, key),
+  });
+  city = createBuildingScene({ scene, frame, tiling: buildings.tiling, invalidate });
+  state.subscribe(({ mode, hover, selected }) => {
+    city.setMode(mode);
+    city.setHighlight([hover, selected?.id].filter((id) => id != null));
+  });
+
   const [lon, lat] = frame.localToLonLat(0, 0);
   const sky = createSky({ scene, renderer, convergence: gridConvergence(lon, lat) });
 
@@ -64,16 +92,35 @@ async function start() {
   });
   beforeDraw(update);
 
+  // A click selects the building under it; its details follow when they are read.
+  const picking = createPicking({
+    canvas: renderer.domElement,
+    renderer,
+    camera,
+    buildings: city,
+    state,
+    async onSelect(hit) {
+      state.set({ selected: hit && { id: hit.id, properties: null } });
+      if (!hit) return;
+      const properties = await buildings.describe(hit.level, hit.key, hit.k);
+      if (state.get().selected?.id === hit.id) state.set({ selected: { id: hit.id, properties } });
+    },
+  });
+
   // Follow the view: haze at the right distance, detailed ground around the
   // point looked at.
   let seen = null;
   const follow = ({ camera: view }) => {
     if (view === seen) return;
     seen = view;
-    sky.setRange(viewRange(view.distance));
+    const range = viewRange(view.distance);
+    sky.setRange(range);
     const [east, north] = frame.toUtm(...frame.lonLatToLocal(view.lon, view.lat));
     const radius = detailRadius(view.distance);
     terrain.want(radius ? terrain.tiling.near(east, north, radius) : []);
+    const shapes = buildingRadius(view.distance);
+    buildings.want({ east, north, coarseRadius: range.fogFar, detailRadius: shapes });
+    city.setDetail(shapes > 0);
   };
   state.subscribe(follow);
   follow(state.get());
@@ -84,9 +131,11 @@ async function start() {
   connectCompass(document.getElementById('compass'), state);
   connectScale(document.getElementById('scale'), state);
   connectHash(state);
+  connectModes(document.getElementById('mode'), document.getElementById('legend'), state);
+  connectBuilding(document.getElementById('building'), state);
 
   // Handy in the browser console.
-  window.app = { state, manifest, frame, terrain, frames };
+  window.app = { state, manifest, frame, terrain, frames, buildings, city, picking, drawn, renderer, scene, invalidate };
 }
 
 start().catch((error) => {

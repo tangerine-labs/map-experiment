@@ -17,6 +17,7 @@ export function createRenderer({ canvas, state }) {
   let camera = null;
   let pending = 0;
   let frames = 0;
+  let drawn = { calls: 0, triangles: 0 };
 
   function draw() {
     cancelAnimationFrame(pending);
@@ -24,6 +25,7 @@ export function createRenderer({ canvas, state }) {
     for (const step of steps) step();
     renderer.render(scene, camera);
     frames++;
+    drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
   }
 
   function invalidate() {
@@ -59,5 +61,7 @@ export function createRenderer({ canvas, state }) {
     },
     /** How many frames have been drawn. */
     frames: () => frames,
+    /** Draw calls and triangles of the last frame. */
+    drawn: () => drawn,
   };
 }

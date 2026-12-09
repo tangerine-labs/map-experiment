@@ -2,6 +2,8 @@
 
 const LICENCES = {
   'CC BY 4.0': 'https://creativecommons.org/licenses/by/4.0/',
+  'CC0 1.0': 'https://creativecommons.org/publicdomain/zero/1.0/',
+  ODbL: 'https://www.openstreetmap.org/copyright',
 };
 
 /**
@@ -9,7 +11,11 @@ const LICENCES = {
  * layer added to the scene gets its line here.
  */
 export const SOURCES = [
-  { text: 'Terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
+  { text: 'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
+  { text: 'Building data from Bygnings- og Boligregistret (BBR)', licence: 'CC BY 4.0' },
+  { text: 'Footprints © OpenStreetMap contributors', licence: 'ODbL' },
+  { text: '3D city model, preservation values and green roofs © Københavns Kommune', licence: 'CC BY 4.0' },
+  { text: 'Road noise from Københavns Kommune', licence: 'CC0 1.0' },
 ];
 
 /** Fill `element` with the credits for `sources`. */
