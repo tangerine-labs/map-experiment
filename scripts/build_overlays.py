@@ -5,7 +5,8 @@
 """Build the map overlays from Copenhagen Municipality's layers.
 
 Input:
-  data/raw/kk/*.geojson  (scripts/fetch_kk.py)
+  data/raw/kk/*.geojson       (scripts/fetch_kk.py)
+  data/derived/trees.parquet  the trees' lidar measurements (scripts/build_trees.py)
 
 Output:
   public/tiles/citytrees/14/{x}/{y}.pbf    layer "citytrees": trees the municipality looks after
@@ -24,7 +25,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from common import RAW, ROOT
+from common import DERIVED, RAW, ROOT
 from tiles import write_tiles
 
 OVERLAYS = ROOT / "public" / "overlays"
@@ -77,7 +78,17 @@ def build_city_trees() -> None:
     trees = load("trae_basis", ["kategori", "dansk_navn", "traeart", "planteaar", "stednavn"])
     trees["kind"] = trees["kategori"].map(TREE_KINDS).fillna("other")
     trees["planted"] = pd.to_numeric(trees["planteaar"], errors="coerce").astype("Int64").astype(object).where(lambda s: s.notna(), None)
-    props = records(trees, {"kind": "kind", "name": "dansk_navn", "species": "traeart", "planted": "planted", "place": "stednavn"})
+    # The lidar measurements are in the register's order. Trees the lidar does
+    # not show get no height.
+    measured = pd.read_parquet(DERIVED / "trees.parquet", columns=["lidar", "h", "crown_r"])
+    if len(measured) != len(trees):
+        raise SystemExit("trees.parquet does not match the tree register. Run scripts/build_trees.py again.")
+    trees["h"] = measured["h"].where(measured["lidar"]).values
+    trees["crown"] = (2 * measured["crown_r"]).round(1).where(measured["lidar"]).values
+    props = records(
+        trees,
+        {"kind": "kind", "name": "dansk_navn", "species": "traeart", "planted": "planted", "place": "stednavn", "h": "h", "crown": "crown"},
+    )
     print(f"{len(trees)} municipal trees, {sum('name' in p for p in props)} with a species")
     write_tiles("citytrees", trees.to_crs(3857).geometry.values, props, {CITY_TREE_ZOOM: 0})
 
