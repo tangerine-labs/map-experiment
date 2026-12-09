@@ -5,12 +5,45 @@
 
 const CRS = 'EPSG:25832';
 
+// Each type's array, its size in bytes, and a loop that reads `each` values per
+// record into `to`. The loops are written out per type because a DataView method
+// called by name is several times slower, and there are nine megabytes to read.
 const TYPES = {
-  uint8: { array: Uint8Array, bytes: 1, read: 'getUint8' },
-  int8: { array: Int8Array, bytes: 1, read: 'getInt8' },
-  uint16: { array: Uint16Array, bytes: 2, read: 'getUint16' },
-  int16: { array: Int16Array, bytes: 2, read: 'getInt16' },
-  uint32: { array: Uint32Array, bytes: 4, read: 'getUint32' },
+  uint8: {
+    array: Uint8Array,
+    bytes: 1,
+    read(view, to, count, size, offset, each) {
+      for (let i = 0, at = 0; i < count; i++) for (let k = 0, from = i * size + offset; k < each; k++) to[at++] = view.getUint8(from + k);
+    },
+  },
+  int8: {
+    array: Int8Array,
+    bytes: 1,
+    read(view, to, count, size, offset, each) {
+      for (let i = 0, at = 0; i < count; i++) for (let k = 0, from = i * size + offset; k < each; k++) to[at++] = view.getInt8(from + k);
+    },
+  },
+  uint16: {
+    array: Uint16Array,
+    bytes: 2,
+    read(view, to, count, size, offset, each) {
+      for (let i = 0, at = 0; i < count; i++) for (let k = 0, from = i * size + offset; k < each; k++) to[at++] = view.getUint16(from + k * 2, true);
+    },
+  },
+  int16: {
+    array: Int16Array,
+    bytes: 2,
+    read(view, to, count, size, offset, each) {
+      for (let i = 0, at = 0; i < count; i++) for (let k = 0, from = i * size + offset; k < each; k++) to[at++] = view.getInt16(from + k * 2, true);
+    },
+  },
+  uint32: {
+    array: Uint32Array,
+    bytes: 4,
+    read(view, to, count, size, offset, each) {
+      for (let i = 0, at = 0; i < count; i++) for (let k = 0, from = i * size + offset; k < each; k++) to[at++] = view.getUint32(from + k * 4, true);
+    },
+  },
 };
 
 // What the viewer draws from. The other fields are read too, for what is shown
@@ -53,11 +86,7 @@ export function parseTrees(buffer, index) {
       throw new Error(`The tree field ${field.name} does not fit in a record of ${size} bytes`);
     }
     const values = new type.array(count * each);
-    let to = 0;
-    for (let i = 0; i < count; i++) {
-      const from = i * size + field.offset;
-      for (let k = 0; k < each; k++) values[to++] = view[type.read](from + k * type.bytes, true);
-    }
+    type.read(view, values, count, size, field.offset, each);
     columns[field.name] = values;
     scale[field.name] = field.scale ?? 1;
     width[field.name] = each;
