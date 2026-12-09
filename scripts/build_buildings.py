@@ -208,6 +208,9 @@ def load_bbr() -> gpd.GeoDataFrame:
             "year": year.where((year > 1000) & (year <= pd.Timestamp.now().year)),
             "use": pd.to_numeric(records["byg021BygningensAnvendelse"], errors="coerce"),
             "floors": pd.to_numeric(records["byg054AntalEtager"], errors="coerce"),
+            # Material codes of the outer walls and the roof covering (scripts/build_colours.py).
+            "wall": pd.to_numeric(records["byg032YdervaeggensMateriale"], errors="coerce"),
+            "roofing": pd.to_numeric(records["byg033Tagdaekningsmateriale"], errors="coerce"),
             "bbr_area": pd.to_numeric(records["byg041BebyggetAreal"], errors="coerce").fillna(0),
         },
         geometry=shapely.from_wkt(wkt[wkt.notna()].values),
@@ -223,7 +226,7 @@ def join_bbr(buildings: gpd.GeoDataFrame) -> pd.DataFrame:
     """
     joined = gpd.sjoin(load_bbr(), buildings[["geometry"]], predicate="within")
     joined = joined.sort_values("bbr_area", ascending=False)
-    return joined.groupby("index_right")[["year", "use", "floors"]].first()
+    return joined.groupby("index_right")[["year", "use", "floors", "wall", "roofing"]].first()
 
 
 # --- Copenhagen Municipality layers ---------------------------------------------
@@ -356,7 +359,7 @@ def main() -> None:
         buildings[column] = buildings[column].round(1)
 
     DERIVED.mkdir(parents=True, exist_ok=True)
-    columns = ["osm_id", "name", "building", "architect", "wikidata", "area", "h", "hlow", "h50", "hmax", "npx", "hsrc", "year", "use", "floors",
+    columns = ["osm_id", "name", "building", "architect", "wikidata", "area", "h", "hlow", "h50", "hmax", "npx", "hsrc", "year", "use", "floors", "wall", "roofing",
                "save", "listed", "green", "noise", "noise_night", "dwellings", "geometry"]
     buildings[columns].to_parquet(DERIVED / "buildings.parquet")
     print(f"wrote {len(buildings)} buildings to data/derived/buildings.parquet")
