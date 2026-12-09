@@ -6,7 +6,8 @@
 
 Uses Datafordeler's GraphQL service and needs DATAFORDELER_API_KEY in .env.
 Output: data/raw/bbr/buildings.jsonl, one existing building per line with its
-construction year, use code, floor count and coordinate (EPSG:25832).
+construction year, use code, floor count, wall and roof material codes and
+coordinate (EPSG:25832).
 
 Run with:  uv run scripts/fetch_bbr.py
 """
@@ -37,6 +38,8 @@ query ($t: DafDateTime, $after: String, $area: String!) {
       byg021BygningensAnvendelse
       byg026Opfoerelsesaar
       byg027OmTilbygningsaar
+      byg032YdervaeggensMateriale
+      byg033Tagdaekningsmateriale
       byg054AntalEtager
       byg041BebyggetAreal
       byg404Koordinat { wkt }
