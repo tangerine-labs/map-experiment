@@ -1,6 +1,8 @@
 """Shared by the data scripts: the map area, project paths and credentials."""
 
+import json
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,26 @@ AREA_UTM = (716000, 6168000, 730000, 6183000)
 # kilometre. It draws in metres east and north of this point, which keeps the
 # coordinates small enough for the graphics card's 32-bit numbers.
 ORIGIN_UTM = (723000, 6175000)
+
+# What the three.js viewer reads first: where its data is and how it is laid out.
+MANIFEST = ROOT / "public" / "data" / "manifest.json"
+
+
+def read_manifest() -> dict:
+    return json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+
+
+def write_manifest(entries: dict) -> None:
+    """Put `entries` in the viewer's manifest and keep what other scripts wrote there."""
+    manifest = {**read_manifest(), **entries}
+    # Lists of numbers on one line each: the tile list is most of the file.
+    text = re.sub(
+        r"\[[\s\d.,-]+\]",
+        lambda m: "[" + ", ".join(part.strip() for part in m[0][1:-1].split(",")) + "]",
+        json.dumps(manifest, indent=2),
+    )
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    MANIFEST.write_text(text + "\n")
 
 
 def env(name: str) -> str:

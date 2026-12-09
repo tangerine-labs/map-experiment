@@ -323,5 +323,11 @@
       "height": 52.7,
       "at": [719186, 6182154]
     }
+  },
+  "trees": {
+    "index": "trees/index.json",
+    "file": "trees/trees.bin",
+    "count": 74604,
+    "record_bytes": 125
   }
 }

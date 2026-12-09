@@ -12,7 +12,8 @@ Output:
   public/data/terrain/{east}_{north}.bin  one file per square kilometre, named by its
                                           south-west corner in km (EPSG:25832)
   public/data/terrain/coarse.bin          the whole area at 40 m, drawn first
-  public/data/manifest.json               origin, grids and tile list, read by the viewer
+  public/data/manifest.json               origin, grids and tile list, read by the viewer;
+                                          entries written by other scripts are kept
 
 Every file is a grid of little-endian 16-bit integers in decimetres above sea level
 (DVR90), rows from north to south and columns from west to east. The samples are the
@@ -26,15 +27,13 @@ Unlike the Terrain-RGB tiles, the ground under buildings is not levelled here.
 Run with:  uv run scripts/build_heights.py
 """
 
-import json
-import re
 import shutil
 
 import numpy as np
 
 from build_buildings import TILE
 from build_terrain import EAST, NORTH, RES, SOUTH, WEST, mosaic
-from common import AREA_UTM, ORIGIN_UTM, ROOT
+from common import AREA_UTM, ORIGIN_UTM, ROOT, write_manifest
 
 OUT = ROOT / "public" / "data"
 COARSE = 10  # the coarse grid keeps every 10th corner: 40 m
@@ -109,9 +108,8 @@ def main() -> None:
             },
         },
     }
-    # Lists of numbers on one line each: the tile list is most of the file.
-    text = re.sub(r"\[[\s\d.,-]+\]", lambda m: "[" + ", ".join(part.strip() for part in m[0][1:-1].split(",")) + "]", json.dumps(manifest, indent=2))
-    (OUT / "manifest.json").write_text(text + "\n")
+    # Entries of other scripts, such as the trees of scripts/build_trees.py, stay.
+    write_manifest(manifest)
     print(
         f"heights: {len(tiles)} tiles of 1 km2 at {RES} m, {size / 1e6:.1f} MB, and a "
         f"{coarse.shape[1]} x {coarse.shape[0]} grid at {RES * COARSE} m, {coarse.nbytes / 1e3:.0f} kB; "
