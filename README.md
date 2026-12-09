@@ -25,6 +25,7 @@ The built tiles are in the repository, so the viewer runs without any of the dat
 | Preservation value, green roofs | Copenhagen Municipality's open map layers, via its WFS ([catalogue](https://www.opendata.dk/city-of-copenhagen)) | CC BY 4.0 |
 | Road noise | Same | CC0 1.0 |
 | Overlays: boundaries, local plans, city inventory | Same | CC BY 4.0 (public toilets and street lights: CC0 1.0) |
+| Whole buildings inside Copenhagen Municipality, close up | The municipality's 3D city model from 2011 ([catalogue](https://www.opendata.dk/city-of-copenhagen/kobenhavn-3d-bymodel)) | CC BY 4.0 |
 | Building footprints | OpenStreetMap | ODbL |
 | Basemap | [OpenFreeMap](https://openfreemap.org) vector tiles of OpenStreetMap data | ODbL |
 
@@ -50,16 +51,24 @@ How the numbers are made:
   also serves layers that are not in the catalogue at all (its own footprints with addresses,
   solar potential, lidar-detected trees, surface temperature, the 2024 municipal plan, school
   districts, benches); those are left out.
-- **Roof shapes** start from the 0.4 m lidar surface. Each building's surface is sliced into up
-  to six height bands above its eaves level (the 15th percentile), each at least 1.5 m tall. The
-  lidar says well how much roof lies above each height but poorly where the edges are, so the
-  edges are then taken from the footprint. A roof that rises less than 2 m is drawn flat. For
-  the rest, each level is first tried as the footprint shrunk inward to the measured area of
-  that level, which gives steps parallel to the walls; this is kept when it differs from the
-  measured roof by at most 0.5 m of height on average over the footprint. Otherwise (a tower on
-  a podium, several buildings drawn as one outline) the measured shape is kept, moved onto the
-  wall where it runs within 1.5 m of it, and smoothed. "Roof treatment" in the colour menu
-  shows which was used: about 10% flat, 28% shrunk footprint, 63% measured.
+- **Whole buildings from the city model.** From zoom 15, 43,337 buildings (37% of all, most of
+  those inside Copenhagen Municipality) are drawn from the municipality's 3D model: its real
+  walls and sloped roofs, as triangle meshes. "Roof treatment" in the colour menu shows which.
+  - The model dates from 2011 and has no building ids. Each face is given to a footprint, and
+    a building is drawn from the model only when its roof faces cover at least 80% of the
+    footprint and its median and 90th-percentile heights are within 1.5 m of the lidar's.
+    76% of the footprints with model faces pass; the rest are newer, altered or misaligned.
+  - The viewer's ground is flat, so each building is lowered by its own ground level, taken
+    from the model's bottom faces.
+  - Zoomed out, and for hover and click, these buildings still use the footprint as a block.
+- **Roof shapes of all other buildings** come from the lidar surface, drawn as up to six
+  stacked levels above the eaves (the lidar's 15th percentile), each at least 1.5 m tall.
+  The lidar says well how much roof lies above each height but poorly where the edges are,
+  so the edges are taken from the footprint. A roof that rises less than 2 m is drawn flat.
+  Otherwise each level is first tried as the footprint shrunk inward to the measured area of
+  that level, and kept when it differs from the measured roof by at most 0.5 m of height on
+  average over the footprint. Failing that, the measured shape is kept, moved onto the wall
+  where it runs within 1.5 m of it, and smoothed.
 - A building that reads as ground level in the lidar but has a floor count is drawn at 3.2 m per
   floor and marked as estimated. This applies to a handful of buildings newer than the survey.
 
@@ -76,7 +85,7 @@ DATAFORDELER_API_KEY=...
 ```
 
 ```sh
-npm run data:fetch   # OSM footprints, BBR records and the municipal layers (0.4 GB) -> data/raw
+npm run data:fetch   # OSM footprints, BBR records and the municipal layers and city model (1 GB) -> data/raw
 npm run data:build   # lidar heights, roof shapes, vector tiles and overlays; the first run downloads
                      # about 9 GB of elevation data and keeps 0.8 GB of it in data/raw/dhm
 ```
@@ -86,8 +95,10 @@ npm run data:build   # lidar heights, roof shapes, vector tiles and overlays; th
 | `scripts/fetch_osm.py` | Downloads building footprints from the Overpass API |
 | `scripts/fetch_bbr.py` | Downloads existing buildings in the area from BBR |
 | `scripts/fetch_kk.py` | Downloads the licensed municipal layers from Copenhagen Municipality's WFS (no key needed) |
+| `scripts/fetch_citymodel.py` | Downloads the municipality's 3D city model and extracts its faces |
 | `scripts/build_buildings.py` | Measures heights from the elevation model, joins BBR and the municipal building layers, writes `data/derived/buildings.parquet` |
 | `scripts/build_roofs.py` | Cuts roof parts out of the 0.4 m surface, writes `data/derived/roofs.parquet` |
 | `scripts/build_roof_shapes.py` | Tidies the roof parts using the footprints, writes `data/derived/roof_shapes.parquet` and `roof_methods.parquet` |
+| `scripts/build_mesh.py` | Picks the buildings to draw from the city model and writes their meshes to `public/tiles/mesh/` |
 | `scripts/build_tiles.py` | Writes vector tiles to `public/tiles/`: buildings for zooms 11 to 14, roof parts for zoom 15; the viewer overzooms from there |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |
