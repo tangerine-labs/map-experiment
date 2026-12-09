@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { distanceToZoom, formatHash, metresPerPixel, parseHash, viewRange, wrapBearing, zoomToDistance } from './view.js';
+import { distanceForHeight, distanceToZoom, formatHash, metresPerPixel, parseHash, screenPoint, viewRange, wrapBearing, zoomToDistance } from './view.js';
 
 describe('zoom and distance', () => {
   test('a zoom is the metres per pixel MapLibre draws at', () => {
@@ -20,6 +20,50 @@ describe('zoom and distance', () => {
 
   test('round trip', () => {
     expect(distanceToZoom(zoomToDistance(15.3, 55.6632, 937), 55.6632, 937)).toBeCloseTo(15.3, 10);
+  });
+});
+
+describe('framing', () => {
+  // Where MapLibre 6 put points around the centre of #15.5/55.6790/12.5770/30/60
+  // in a window of 1440 x 900, read from map.project() in the legacy viewer.
+  // Offsets are metres east and north, as 1 / 111320 of a degree of latitude.
+  const viewport = { width: 1440, height: 900 };
+  const view = { distance: zoomToDistance(15.5, 55.679, 900), pitch: 60, bearing: 30 };
+  const legacy = [
+    [[0, 0], [720, 450]],
+    [[300, 0], [967.7, 379.2]],
+    [[-300, 0], [416.0, 533.8]],
+    [[0, 300], [585.9, 332.2]],
+    [[0, -300], [910.8, 616.6]],
+  ];
+
+  test.each(legacy)('the point %j m from the centre is where the legacy viewer shows it', (offset, [x, y]) => {
+    const [px, py] = screenPoint(view, viewport, offset);
+    // Within four pixels of 900: MapLibre's points lie on its terrain, a few
+    // metres above or below the centre, and the offsets are not exact metres.
+    expect(Math.abs(px - x)).toBeLessThan(4);
+    expect(Math.abs(py - y)).toBeLessThan(4);
+  });
+
+  test('the area in view is the legacy viewer\'s within a few percent', () => {
+    // The quadrilateral between the four points, by the shoelace formula.
+    const area = (corners) => Math.abs(corners.reduce((sum, [x, y], k) => {
+      const [nx, ny] = corners[(k + 1) % corners.length];
+      return sum + x * ny - nx * y;
+    }, 0)) / 2;
+    const order = [1, 3, 2, 4];
+    const ours = area(order.map((k) => screenPoint(view, viewport, legacy[k][0])));
+    const theirs = area(order.map((k) => legacy[k][1]));
+    expect(Math.abs(ours / theirs - 1)).toBeLessThan(0.02);
+  });
+
+  test('a point above the ground shows higher on the screen', () => {
+    expect(screenPoint(view, viewport, [0, 0, 50])[1]).toBeLessThan(450);
+  });
+
+  test('a window of another height keeps the zoom', () => {
+    const distance = distanceForHeight(view.distance, 900, 600);
+    expect(distanceToZoom(distance, 55.679, 600)).toBeCloseTo(15.5, 10);
   });
 });
 

@@ -22,15 +22,16 @@ export function createRenderer({ canvas, state }) {
   let camera = null;
   let pending = 0;
   let frames = 0;
-  let drawn = { calls: 0, triangles: 0 };
+  let drawn = { calls: 0, triangles: 0, shadows: false };
 
   function draw() {
     cancelAnimationFrame(pending);
     pending = 0;
     for (const step of steps) step();
+    const shadows = renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate;
     renderer.render(scene, camera);
     frames++;
-    drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadows };
   }
 
   function invalidate() {
@@ -67,7 +68,10 @@ export function createRenderer({ canvas, state }) {
     },
     /** How many frames have been drawn. */
     frames: () => frames,
-    /** Draw calls and triangles of the last frame. */
+    /**
+     * Draw calls and triangles of the last frame. `shadows` says whether the
+     * shadow map was drawn again in it, which they then include.
+     */
     drawn: () => drawn,
   };
 }

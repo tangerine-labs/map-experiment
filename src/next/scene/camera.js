@@ -4,7 +4,7 @@
 import { MathUtils, PerspectiveCamera } from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { gridConvergence } from '../geo/projection.js';
-import { FOV, viewRange, wrapBearing } from '../geo/view.js';
+import { distanceForHeight, FOV, viewRange, wrapBearing } from '../geo/view.js';
 
 const MIN_DISTANCE = 20; // metres
 const MAX_DISTANCE = 30000; // the whole area fits in view from about 22 km
@@ -105,8 +105,15 @@ export function createCamera({ canvas, frame, area, heightAt, state, invalidate 
   let viewport = null;
   state.subscribe((next) => {
     if (next.viewport !== viewport) {
+      // A window of another height shows the same ground at the same scale, as
+      // the legacy viewer does, so the hash stays what it was.
+      const before = viewport.height;
       viewport = next.viewport;
       resize(viewport);
+      if (viewport.height !== before && next.camera === written) {
+        state.set({ camera: { ...written, distance: distanceForHeight(written.distance, before, viewport.height) } });
+        return;
+      }
     }
     if (next.camera !== written) {
       written = next.camera;

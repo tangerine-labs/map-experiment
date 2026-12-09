@@ -28,6 +28,28 @@ export function distanceToZoom(distance, lat, viewportHeight) {
   return Math.log2((focalLength(viewportHeight) * EQUATOR * Math.cos(lat * RAD)) / (TILE * distance));
 }
 
+/** The distance that shows the same metres per pixel when the viewport's height changes. */
+export function distanceForHeight(distance, oldHeight, newHeight) {
+  return (distance * newHeight) / oldHeight;
+}
+
+/**
+ * Where on the screen a point shows, as [x, y] in pixels from the top left.
+ * `view` is { distance, pitch, bearing } as in the state, `viewport` is
+ * { width, height } and `offset` is [east, north, up] in metres from the point
+ * looked at, which shows at the centre. This is the framing of the legacy
+ * viewer: the same hash puts the same ground on the same pixels.
+ */
+export function screenPoint({ distance, pitch, bearing }, { width, height }, [east, north, up = 0]) {
+  const b = bearing * RAD;
+  const p = pitch * RAD;
+  const along = east * Math.sin(b) + north * Math.cos(b); // away from the camera, on the ground
+  const across = east * Math.cos(b) - north * Math.sin(b); // to the right
+  const depth = distance + along * Math.sin(p) - up * Math.cos(p);
+  const scale = focalLength(height) / depth;
+  return [width / 2 + across * scale, height / 2 - (along * Math.cos(p) + up * Math.sin(p)) * scale];
+}
+
 /** A bearing in degrees brought into the range above -180 up to 180. */
 export function wrapBearing(degrees) {
   const wrapped = ((((degrees + 180) % 360) + 360) % 360) - 180;
