@@ -10,6 +10,8 @@ Inputs:
                                   (scripts/build_buildings.py)
   data/derived/roof_shapes.parquet   roof levels, tidied (scripts/build_roof_shapes.py)
   data/derived/roof_methods.parquet  how each building's roof was treated
+  data/derived/mesh_buildings.parquet  which buildings the viewer draws from the city
+                                       model instead (scripts/build_mesh.py)
 
 Output, as uncompressed Mapbox Vector Tiles:
   public/tiles/buildings/{z}/{x}/{y}.pbf  layer "buildings", zooms 11 to 14
@@ -42,7 +44,7 @@ TEXTS = {"name": "name", "architect": "architect"}
 COLOUR_KEYS = ["year", "save", "listed", "green", "db", "rm"]  # copied onto roof parts
 
 
-def load_buildings(roofs: gpd.GeoDataFrame):
+def load_buildings(roofs: gpd.GeoDataFrame, meshed: set):
     buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
     method = pd.read_parquet(DERIVED / "roof_methods.parquet")["method"].to_dict()
     # Where a building has roof parts, its footprint is drawn only up to their base.
@@ -54,7 +56,10 @@ def load_buildings(roofs: gpd.GeoDataFrame):
     for i, row in enumerate(buildings.itertuples(index=False)):
         # Absent values are left out of the tile; the viewer treats them as unknown.
         p = {"id": i, "osm": row.osm_id, "h": float(row.h), "hb": float(body_height.get(i, row.h)), "area": int(row.area)}
-        if i in method:
+        if i in meshed:
+            # Close up the viewer draws the city model's mesh in place of this footprint.
+            p["mesh"], p["rm"] = 1, "model"
+        elif i in method:
             p["rm"] = method[i]  # how the roof was treated: flat, inset or measured
         if row.hsrc == "estimate":
             p["est"] = 1
@@ -95,10 +100,13 @@ def load_roofs(roofs: gpd.GeoDataFrame, buildings: list[dict]):
 
 
 def build() -> None:
+    check = pd.read_parquet(DERIVED / "mesh_buildings.parquet")
+    meshed = set(check.index[check["agrees"]])
     roofs = gpd.read_parquet(DERIVED / "roof_shapes.parquet")
-    geoms, props, lon_lat_bounds = load_buildings(roofs)
+    roofs = roofs[~roofs["id"].isin(meshed)].reset_index(drop=True)
+    geoms, props, lon_lat_bounds = load_buildings(roofs, meshed)
     bounds = shapely.total_bounds(geoms)
-    print(f"{len(geoms)} buildings, {len(roofs)} roof levels")
+    print(f"{len(geoms)} buildings, {len(meshed)} of them drawn from the city model; {len(roofs)} roof levels on the rest")
 
     write_tiles("buildings", geoms, props, MIN_AREA, bounds, areas=np.array([p["area"] for p in props]))
     write_tiles("roofs", *load_roofs(roofs, props), {ROOF_ZOOM: 0}, bounds)

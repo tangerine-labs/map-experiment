@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './style.css';
 import { UNKNOWN_COLOUR, element, legendNodes, link, table } from './dom.js';
+import { createMeshLayer } from './mesh.js';
 import { createOverlays } from './overlays.js';
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -19,7 +20,7 @@ const ATTRIBUTION =
   'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata. ' +
   'Building data from Bygnings- og Boligregistret (BBR). Both CC BY 4.0. ' +
   'Footprints © OpenStreetMap contributors. ' +
-  'Municipal layers © Københavns Kommune, CC BY 4.0 and CC0';
+  '3D city model and other municipal layers © Københavns Kommune, CC BY 4.0 and CC0';
 
 const PLAIN_COLOUR = 'hsl(35, 14%, 87%)';
 const PLAIN_ROOF_COLOUR = 'hsl(18, 24%, 70%)'; // roof parts, so the steps read against the walls
@@ -68,8 +69,8 @@ const MODES = {
     unknown: 'No dwellings, or outside Copenhagen Municipality',
   },
   roof: {
-    categories: [['Flat: one block', '#8d99ae'], ['Pitched: footprint shrunk to the measured areas', '#2a9d8f'], ['Irregular: measured shape, tidied', '#e76f51']],
-    colour: ['match', ['get', 'rm'], 'flat', '#8d99ae', 'inset', '#2a9d8f', 'measured', '#e76f51', UNKNOWN_COLOUR],
+    categories: [['Whole building from the 2011 city model', '#264653'], ['Flat: one block', '#8d99ae'], ['Pitched: footprint shrunk to the measured areas', '#2a9d8f'], ['Irregular: measured shape, tidied', '#e76f51']],
+    colour: ['match', ['get', 'rm'], 'model', '#264653', 'flat', '#8d99ae', 'inset', '#2a9d8f', 'measured', '#e76f51', UNKNOWN_COLOUR],
     unknown: 'No roof detail: low or small building',
   },
   green: {
@@ -89,7 +90,8 @@ const USE_GROUPS = {
   9: 'Garage or outbuilding',
 };
 
-function buildingColour(modeName, plain = PLAIN_COLOUR) {
+// The colour expression for a mode; `hover` adds the highlight under the pointer.
+function buildingColour(modeName, plain = PLAIN_COLOUR, hover = true) {
   const mode = MODES[modeName];
   let colour = plain;
   if (mode?.colour) {
@@ -98,7 +100,7 @@ function buildingColour(modeName, plain = PLAIN_COLOUR) {
     const ramp = ['interpolate', ['linear'], ['get', mode.property], ...mode.stops.flat()];
     colour = mode.unknown ? ['case', ['has', mode.property], ramp, UNKNOWN_COLOUR] : ramp;
   }
-  return ['case', ['boolean', ['feature-state', 'hover'], false], HOVER_COLOUR, colour];
+  return hover ? ['case', ['boolean', ['feature-state', 'hover'], false], HOVER_COLOUR, colour] : colour;
 }
 
 function showLegend(modeName) {
@@ -108,9 +110,10 @@ function showLegend(modeName) {
 }
 
 async function loadStyle() {
-  const [style, meta, ground] = await Promise.all([
+  const [style, meta, meshMeta, ground] = await Promise.all([
     fetch(BASEMAP_STYLE).then((r) => r.json()),
     fetch(`${TILES}/buildings/metadata.json`).then((r) => r.json()),
+    fetch(`${TILES}/mesh/metadata.json`).then((r) => r.json()),
     fetch(`${TILES}/terrain/metadata.json`).then((r) => r.json()),
   ]);
 
@@ -161,6 +164,7 @@ async function loadStyle() {
     source: 'buildings',
     'source-layer': meta.layer,
     minzoom: meta.minzoom,
+    filter: ['!', ['has', 'mesh']],
     paint: {
       // Zoomed out, a block at the building's roof height. Close up, the footprint
       // stops at eaves level and the roof parts carry on from there.
@@ -183,14 +187,32 @@ async function loadStyle() {
     },
   };
 
+  // Buildings the city model covers. Zoomed out they are blocks like the rest;
+  // close up the mesh layer draws them, and this layer turns invisible but
+  // still answers what is under the pointer.
+  const modelBuildings = {
+    id: 'model-buildings',
+    type: 'fill-extrusion',
+    source: 'buildings',
+    'source-layer': meta.layer,
+    minzoom: meta.minzoom,
+    filter: ['has', 'mesh'],
+    paint: {
+      'fill-extrusion-height': ['get', 'h'],
+      'fill-extrusion-color': buildingColour('plain'),
+      'fill-extrusion-vertical-gradient': true,
+      'fill-extrusion-opacity': ['step', ['zoom'], 1, meshMeta.zoom, 0],
+    },
+  };
+
   // Replace the basemap's own extrusions (heights guessed from OSM tags) with the
   // measured ones. Its flat footprint layer stays, so buildings outside the
   // measured area still show on the ground.
   const at = style.layers.findIndex((layer) => layer.id === 'building-3d');
-  if (at >= 0) style.layers.splice(at, 1, lidarBuildings, roofParts);
-  else style.layers.push(lidarBuildings, roofParts);
+  if (at >= 0) style.layers.splice(at, 1, lidarBuildings, roofParts, modelBuildings);
+  else style.layers.push(lidarBuildings, roofParts, modelBuildings);
 
-  return style;
+  return { style, meshMeta };
 }
 
 const SAVE_WORDS = ['high', 'high', 'high', 'medium', 'medium', 'medium', 'low', 'low', 'low'];
@@ -225,9 +247,10 @@ function buildingContent(p) {
   return nodes;
 }
 
+const { style, meshMeta } = await loadStyle();
 const map = new maplibregl.Map({
   container: 'map',
-  style: await loadStyle(),
+  style,
   center: [12.5743, 55.6632],
   zoom: 15.3,
   pitch: 60,
@@ -241,7 +264,15 @@ window.map = map; // handy in the browser console
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
-const LAYERS = ['lidar-buildings', 'lidar-roofs'];
+const mesh = createMeshLayer({ id: 'model-mesh', url: `${TILES}/mesh`, metadata: meshMeta, hoverColour: HOVER_COLOUR });
+const colourMesh = (mode) => mesh.setColours(buildingColour(mode, PLAIN_COLOUR, false), buildingColour(mode, PLAIN_ROOF_COLOUR, false));
+colourMesh('plain');
+map.once('load', () => {
+  const layers = map.getStyle().layers;
+  map.addLayer(mesh, layers[layers.findIndex((layer) => layer.id === 'model-buildings') + 1]?.id);
+});
+
+const LAYERS = ['lidar-buildings', 'lidar-roofs', 'model-buildings'];
 const TARGETS = [
   { source: 'buildings', sourceLayer: 'buildings' },
   { source: 'roofs', sourceLayer: 'roofs' },
@@ -256,6 +287,7 @@ const setHover = (id) => {
     if (id !== null) map.setFeatureState({ ...target, id }, { hover: true });
   }
   hovered = id;
+  mesh.setHover(id);
   map.getCanvas().style.cursor = id === null ? '' : 'pointer';
 };
 
@@ -266,6 +298,8 @@ document.getElementById('mode').addEventListener('change', (e) => {
   const mode = e.target.value;
   map.setPaintProperty('lidar-buildings', 'fill-extrusion-color', buildingColour(mode));
   map.setPaintProperty('lidar-roofs', 'fill-extrusion-color', buildingColour(mode, PLAIN_ROOF_COLOUR));
+  map.setPaintProperty('model-buildings', 'fill-extrusion-color', buildingColour(mode));
+  colourMesh(mode);
   showLegend(mode);
 });
 
