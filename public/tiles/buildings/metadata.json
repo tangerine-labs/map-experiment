@@ -2,6 +2,10 @@
   "layer": "buildings",
   "minzoom": 11,
   "maxzoom": 14,
+  "roofs": {
+    "layer": "roofs",
+    "zoom": 15
+  },
   "bounds": [
     12.44395,
     55.61563,

@@ -4,129 +4,112 @@
 # ///
 """Build vector tiles of the buildings for the viewer.
 
-Input:
-  data/derived/buildings.parquet  footprints with lidar heights and register data
+Inputs:
+  data/derived/buildings.parquet  footprints with lidar heights, register data and
+                                  the municipality's building data
                                   (scripts/build_buildings.py)
+  data/derived/roof_shapes.parquet   roof levels, tidied (scripts/build_roof_shapes.py)
+  data/derived/roof_methods.parquet  how each building's roof was treated
 
-Output:
-  public/tiles/buildings/{z}/{x}/{y}.pbf  uncompressed Mapbox Vector Tiles, layer "buildings"
-  public/tiles/buildings/metadata.json    bounds and zoom range, read by the viewer
+Output, as uncompressed Mapbox Vector Tiles:
+  public/tiles/buildings/{z}/{x}/{y}.pbf  layer "buildings", zooms 11 to 14
+  public/tiles/roofs/15/{x}/{y}.pbf       layer "roofs", shown from zoom 15
+  public/tiles/buildings/metadata.json    bounds and zoom ranges, read by the viewer
 
 Run with:  uv run scripts/build_tiles.py
 """
 
 import json
-import math
-import shutil
 
 import geopandas as gpd
-import mapbox_vector_tile
 import numpy as np
 import pandas as pd
 import shapely
 
-from common import DERIVED, ROOT
+from common import DERIVED
+from tiles import TILES, write_tiles
 
-OUT = ROOT / "public" / "tiles" / "buildings"
-
-LAYER = "buildings"
-EXTENT = 4096
-BUFFER = 64  # tile units; keeps cut edges outside the tile so no walls are drawn on seams
 MAX_ZOOM = 14  # the viewer overzooms beyond this (about 0.34 m per tile unit here)
 # Smallest footprint kept at each zoom, in m2. Small sheds are dropped when zoomed out.
 MIN_AREA = {11: 400, 12: 120, 13: 30, 14: 0}
-WORLD = 20037508.342789244  # half the Web Mercator world width, in metres
+ROOF_ZOOM = 15  # roof parts are only worth drawing close up
+
+# Tile property -> column of buildings.parquet. Short names keep the tiles small.
+INTEGERS = {"year": "year", "use": "use", "floors": "floors", "save": "save", "dw": "dwellings"}
+DECIMALS = {"db": "noise", "dbn": "noise_night"}
+FLAGS = {"listed": "listed", "green": "green"}
+TEXTS = {"name": "name", "architect": "architect"}
+COLOUR_KEYS = ["year", "save", "listed", "green", "db", "rm"]  # copied onto roof parts
 
 
-def load_buildings():
+def load_buildings(roofs: gpd.GeoDataFrame):
     buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
+    method = pd.read_parquet(DERIVED / "roof_methods.parquet")["method"].to_dict()
+    # Where a building has roof parts, its footprint is drawn only up to their base.
+    body_height = roofs.groupby("id")["base"].first().to_dict()
     lon_lat_bounds = [round(float(v), 5) for v in buildings.to_crs(4326).total_bounds]
     geoms = shapely.make_valid(buildings.to_crs(3857).geometry.values)
 
     props = []
     for i, row in enumerate(buildings.itertuples(index=False)):
         # Absent values are left out of the tile; the viewer treats them as unknown.
-        p = {"id": i, "osm": row.osm_id, "h": float(row.h), "area": int(row.area)}
+        p = {"id": i, "osm": row.osm_id, "h": float(row.h), "hb": float(body_height.get(i, row.h)), "area": int(row.area)}
+        if i in method:
+            p["rm"] = method[i]  # how the roof was treated: flat, inset or measured
         if row.hsrc == "estimate":
             p["est"] = 1
         else:
             p["h50"], p["hmax"] = float(row.h50), float(row.hmax)
-        for key in ("year", "use", "floors"):
-            value = getattr(row, key)
+        for key, column in INTEGERS.items():
+            value = getattr(row, column)
             if pd.notna(value):
                 p[key] = int(value)
-        for key in ("name", "architect"):
-            value = getattr(row, key)
+        for key, column in DECIMALS.items():
+            value = getattr(row, column)
+            if pd.notna(value):
+                p[key] = float(value)
+        for key, column in FLAGS.items():
+            if getattr(row, column):
+                p[key] = 1
+        for key, column in TEXTS.items():
+            value = getattr(row, column)
             if isinstance(value, str):
                 p[key] = value
         props.append(p)
     return geoms, props, lon_lat_bounds
 
 
-def tile_bounds(z: int, x: int, y: int):
-    size = 2 * WORLD / 2**z
-    west = -WORLD + x * size
-    north = WORLD - y * size
-    return west, north - size, west + size, north
-
-
-def tile_range(bounds, z: int):
-    size = 2 * WORLD / 2**z
-    x0 = math.floor((bounds[0] + WORLD) / size)
-    x1 = math.floor((bounds[2] + WORLD) / size)
-    y0 = math.floor((WORLD - bounds[3]) / size)
-    y1 = math.floor((WORLD - bounds[1]) / size)
-    return x0, x1, y0, y1
+def load_roofs(roofs: gpd.GeoDataFrame, buildings: list[dict]):
+    geoms = shapely.make_valid(roofs.to_crs(3857).geometry.values)
+    # make_valid can return lines and points next to the polygons; keep the polygons.
+    geoms = np.array([shapely.union_all([p for p in shapely.get_parts(g) if p.geom_type == "Polygon"]) for g in geoms])
+    props = []
+    for row in roofs.itertuples(index=False):
+        # The id and the values used for colouring repeat the building's, so parts
+        # hover and colour with it.
+        building = buildings[row.id]
+        p = {"id": int(row.id), "h": float(row.top), "b": float(row.base)}
+        p |= {key: building[key] for key in COLOUR_KEYS if key in building}
+        props.append(p)
+    return geoms, props
 
 
 def build() -> None:
-    geoms, props, lon_lat_bounds = load_buildings()
-    areas = np.array([p["area"] for p in props])
-    total = shapely.total_bounds(geoms)
-    print(f"{len(geoms)} buildings")
+    roofs = gpd.read_parquet(DERIVED / "roof_shapes.parquet")
+    geoms, props, lon_lat_bounds = load_buildings(roofs)
+    bounds = shapely.total_bounds(geoms)
+    print(f"{len(geoms)} buildings, {len(roofs)} roof levels")
 
-    if OUT.exists():
-        shutil.rmtree(OUT)
+    write_tiles("buildings", geoms, props, MIN_AREA, bounds, areas=np.array([p["area"] for p in props]))
+    write_tiles("roofs", *load_roofs(roofs, props), {ROOF_ZOOM: 0}, bounds)
 
-    for z in sorted(MIN_AREA):
-        keep = np.flatnonzero(areas >= MIN_AREA[z])
-        tree = shapely.STRtree(geoms[keep])
-        x0, x1, y0, y1 = tile_range(total, z)
-        tiles = features_written = size = 0
-        for x in range(x0, x1 + 1):
-            (OUT / str(z) / str(x)).mkdir(parents=True, exist_ok=True)
-            for y in range(y0, y1 + 1):
-                west, south, east, north = tile_bounds(z, x, y)
-                pad = (east - west) * BUFFER / EXTENT
-                box = (west - pad, south - pad, east + pad, north + pad)
-                features = []
-                for i in keep[tree.query(shapely.box(*box))]:
-                    clipped = shapely.clip_by_rect(geoms[i], *box)
-                    if not clipped.is_empty:
-                        features.append({"geometry": clipped, "properties": props[i]})
-                # Every tile in the range is written, empty ones included, so the
-                # viewer never requests a file that is not there.
-                data = b""
-                if features:
-                    data = mapbox_vector_tile.encode(
-                        [{"name": LAYER, "features": features}],
-                        default_options={
-                            "quantize_bounds": (west, south, east, north),
-                            "extents": EXTENT,
-                        },
-                    )
-                (OUT / str(z) / str(x) / f"{y}.pbf").write_bytes(data)
-                tiles += 1
-                features_written += len(features)
-                size += len(data)
-        print(f"z{z}: {tiles} tiles, {features_written} features, {size / 1e6:.1f} MB")
-
-    (OUT / "metadata.json").write_text(
+    (TILES / "buildings" / "metadata.json").write_text(
         json.dumps(
             {
-                "layer": LAYER,
+                "layer": "buildings",
                 "minzoom": min(MIN_AREA),
                 "maxzoom": MAX_ZOOM,
+                "roofs": {"layer": "roofs", "zoom": ROOF_ZOOM},
                 "bounds": lon_lat_bounds,
                 "buildings": len(geoms),
             },

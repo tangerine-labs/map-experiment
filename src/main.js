@@ -2,23 +2,33 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './style.css';
+import { UNKNOWN_COLOUR, element, legendNodes, link, table } from './dom.js';
+import { createOverlays } from './overlays.js';
 
 maplibregl.setWorkerUrl(workerUrl);
 
 // Vector basemap from OpenFreeMap (OpenStreetMap data, no API key).
 const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const TILES = `${location.origin}${import.meta.env.BASE_URL}tiles/buildings`;
+const TILES = `${location.origin}${import.meta.env.BASE_URL}tiles`;
 
 const ATTRIBUTION =
   'Heights from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata. ' +
   'Building data from Bygnings- og Boligregistret (BBR). Both CC BY 4.0. ' +
-  'Footprints © OpenStreetMap contributors';
+  'Footprints © OpenStreetMap contributors. ' +
+  'Municipal layers © Københavns Kommune, CC BY 4.0 and CC0';
 
 const PLAIN_COLOUR = 'hsl(35, 14%, 87%)';
+const PLAIN_ROOF_COLOUR = 'hsl(18, 24%, 70%)'; // roof parts, so the steps read against the walls
 const HOVER_COLOUR = '#4b8bd6';
-const UNKNOWN_COLOUR = '#c4c4c4';
 
-// Colour modes. `stops` are [value, colour] pairs; the legend draws them evenly spaced.
+const LISTED_COLOUR = '#5b2a86';
+const SAVE_COLOURS = ['#c2453d', '#f0a35e', '#f3e3a9']; // high, medium, low preservation value
+const GREEN_ROOF_COLOUR = '#3a9d5d';
+
+// Colour modes for the buildings. A mode with `stops` ([value, colour] pairs) is a
+// ramp over one property, which the legend draws evenly spaced. A mode with
+// `categories` ([label, colour] pairs) brings its own `colour` expression.
+// `unknown` is the legend text for buildings without a value.
 const MODES = {
   plain: null,
   height: {
@@ -30,7 +40,38 @@ const MODES = {
     property: 'year',
     stops: [[1700, '#3b0f70'], [1850, '#8c2981'], [1900, '#de4968'], [1940, '#fe9f6d'], [1975, '#fde8a5'], [2020, '#58b8a8']],
     label: (value, last, first) => (first ? `≤${value}` : `${value}`),
-    hasUnknown: true,
+    unknown: 'Year not recorded',
+  },
+  heritage: {
+    categories: [
+      ['Listed', LISTED_COLOUR],
+      ['High preservation value (1–3)', SAVE_COLOURS[0]],
+      ['Medium (4–6)', SAVE_COLOURS[1]],
+      ['Low (7–9)', SAVE_COLOURS[2]],
+    ],
+    colour: [
+      'case',
+      ['has', 'listed'], LISTED_COLOUR,
+      ['has', 'save'], ['step', ['get', 'save'], SAVE_COLOURS[0], 4, SAVE_COLOURS[1], 7, SAVE_COLOURS[2]],
+      UNKNOWN_COLOUR,
+    ],
+    unknown: 'Not assessed, or outside Copenhagen Municipality',
+  },
+  noise: {
+    property: 'db',
+    stops: [[45, '#3f8f5b'], [55, '#b8d46b'], [60, '#f7d154'], [65, '#f08a4b'], [70, '#d1495b'], [75, '#6a1f4e']],
+    label: (value, last, first) => (first ? `≤${value}` : last ? `${value}+ dB` : `${value}`),
+    unknown: 'No dwellings, or outside Copenhagen Municipality',
+  },
+  roof: {
+    categories: [['Flat: one block', '#8d99ae'], ['Pitched: footprint shrunk to the measured areas', '#2a9d8f'], ['Irregular: measured shape, tidied', '#e76f51']],
+    colour: ['match', ['get', 'rm'], 'flat', '#8d99ae', 'inset', '#2a9d8f', 'measured', '#e76f51', UNKNOWN_COLOUR],
+    unknown: 'No roof detail: low or small building',
+  },
+  green: {
+    categories: [['Green roof', GREEN_ROOF_COLOUR]],
+    colour: ['case', ['has', 'green'], GREEN_ROOF_COLOUR, UNKNOWN_COLOUR],
+    unknown: 'No green roof registered',
   },
 };
 
@@ -44,36 +85,28 @@ const USE_GROUPS = {
   9: 'Garage or outbuilding',
 };
 
-function buildingColour(modeName) {
+function buildingColour(modeName, plain = PLAIN_COLOUR) {
   const mode = MODES[modeName];
-  let colour = PLAIN_COLOUR;
-  if (mode) {
+  let colour = plain;
+  if (mode?.colour) {
+    colour = mode.colour;
+  } else if (mode) {
     const ramp = ['interpolate', ['linear'], ['get', mode.property], ...mode.stops.flat()];
-    colour = mode.hasUnknown ? ['case', ['has', mode.property], ramp, UNKNOWN_COLOUR] : ramp;
+    colour = mode.unknown ? ['case', ['has', mode.property], ramp, UNKNOWN_COLOUR] : ramp;
   }
   return ['case', ['boolean', ['feature-state', 'hover'], false], HOVER_COLOUR, colour];
 }
 
 function showLegend(modeName) {
-  const mode = MODES[modeName];
-  document.getElementById('legend').hidden = !mode;
-  if (!mode) return;
-  document.getElementById('ramp').style.background =
-    `linear-gradient(to right, ${mode.stops.map(([, colour]) => colour).join(', ')})`;
-  document.getElementById('ticks').replaceChildren(
-    ...mode.stops.map(([value], i) => {
-      const tick = document.createElement('span');
-      tick.textContent = mode.label(value, i === mode.stops.length - 1, i === 0);
-      return tick;
-    }),
-  );
-  document.getElementById('unknown').hidden = !mode.hasUnknown;
+  const legend = document.getElementById('legend');
+  legend.hidden = !MODES[modeName];
+  legend.replaceChildren(...(MODES[modeName] ? legendNodes(MODES[modeName]) : []));
 }
 
 async function loadStyle() {
   const [style, meta] = await Promise.all([
     fetch(BASEMAP_STYLE).then((r) => r.json()),
-    fetch(`${TILES}/metadata.json`).then((r) => r.json()),
+    fetch(`${TILES}/buildings/metadata.json`).then((r) => r.json()),
   ]);
 
   // Keep the ground purely vector: drop the raster relief the basemap uses when zoomed out.
@@ -87,12 +120,21 @@ async function loadStyle() {
 
   style.sources.buildings = {
     type: 'vector',
-    tiles: [`${TILES}/{z}/{x}/{y}.pbf`],
+    tiles: [`${TILES}/buildings/{z}/{x}/{y}.pbf`],
     minzoom: meta.minzoom,
     maxzoom: meta.maxzoom,
     bounds: meta.bounds,
     promoteId: 'id',
     attribution: ATTRIBUTION,
+  };
+  // Roof parts cut from the lidar surface, drawn on top of the footprints close up.
+  style.sources.roofs = {
+    type: 'vector',
+    tiles: [`${TILES}/roofs/{z}/{x}/{y}.pbf`],
+    minzoom: meta.roofs.zoom,
+    maxzoom: meta.roofs.zoom,
+    bounds: meta.bounds,
+    promoteId: 'id',
   };
 
   const lidarBuildings = {
@@ -102,10 +144,24 @@ async function loadStyle() {
     'source-layer': meta.layer,
     minzoom: meta.minzoom,
     paint: {
-      'fill-extrusion-height': ['get', 'h'],
+      // Zoomed out, a block at the building's roof height. Close up, the footprint
+      // stops at eaves level and the roof parts carry on from there.
+      'fill-extrusion-height': ['step', ['zoom'], ['get', 'h'], meta.roofs.zoom, ['get', 'hb']],
       'fill-extrusion-color': buildingColour('plain'),
-      'fill-extrusion-opacity': 0.92,
       'fill-extrusion-vertical-gradient': true,
+    },
+  };
+  const roofParts = {
+    id: 'lidar-roofs',
+    type: 'fill-extrusion',
+    source: 'roofs',
+    'source-layer': meta.roofs.layer,
+    minzoom: meta.roofs.zoom,
+    paint: {
+      'fill-extrusion-base': ['get', 'b'],
+      'fill-extrusion-height': ['get', 'h'],
+      'fill-extrusion-color': buildingColour('plain', PLAIN_ROOF_COLOUR),
+      'fill-extrusion-vertical-gradient': false,
     },
   };
 
@@ -113,50 +169,42 @@ async function loadStyle() {
   // measured ones. Its flat footprint layer stays, so buildings outside the
   // measured area still show on the ground.
   const at = style.layers.findIndex((layer) => layer.id === 'building-3d');
-  if (at >= 0) style.layers.splice(at, 1, lidarBuildings);
-  else style.layers.push(lidarBuildings);
+  if (at >= 0) style.layers.splice(at, 1, lidarBuildings, roofParts);
+  else style.layers.push(lidarBuildings, roofParts);
 
   return style;
 }
 
-function popupContent(p) {
-  const root = document.createElement('div');
-  root.className = 'building-popup';
-  const title = document.createElement('h2');
-  title.textContent = p.name ?? `${p.h.toFixed(1)} m tall`;
-  const table = document.createElement('table');
+const SAVE_WORDS = ['high', 'high', 'high', 'medium', 'medium', 'medium', 'low', 'low', 'low'];
+
+function buildingContent(p) {
   const metres = (value) => `${value.toFixed(1)} m`;
-  const rows = [
-    p.name && ['Height', metres(p.h)],
-    p.hmax !== undefined && ['Highest roof point', metres(p.hmax)],
-    p.h50 !== undefined && ['Median roof height', metres(p.h50)],
-    ['Built', p.year ?? 'not recorded'],
-    p.floors !== undefined && ['Floors', p.floors],
-    p.use !== undefined && ['Use', USE_GROUPS[Math.floor(p.use / 100)] ?? `code ${p.use}`],
-    p.architect && ['Architect', p.architect],
-    ['Footprint', `${p.area.toLocaleString()} m²`],
+  const nodes = [
+    element('h2', '', p.name ?? `${p.h.toFixed(1)} m tall`),
+    table([
+      p.name && ['Height', metres(p.h)],
+      p.hmax !== undefined && ['Highest roof point', metres(p.hmax)],
+      p.h50 !== undefined && ['Median roof height', metres(p.h50)],
+      ['Built', p.year ?? 'not recorded'],
+      p.floors !== undefined && ['Floors', p.floors],
+      p.use !== undefined && ['Use', USE_GROUPS[Math.floor(p.use / 100)] ?? `code ${p.use}`],
+      p.architect && ['Architect', p.architect],
+      ['Footprint', `${p.area.toLocaleString()} m²`],
+      p.listed && ['Protection', 'Listed building'],
+      p.save !== undefined && ['Preservation value', `${p.save} of 9 (${SAVE_WORDS[p.save - 1]})`],
+      p.green && ['Roof', 'Green roof'],
+      p.db !== undefined && ['Road noise, day', `${p.db.toFixed(0)} dB`],
+      p.dbn !== undefined && ['Road noise, night', `${p.dbn.toFixed(0)} dB`],
+    ]),
   ];
-  for (const [label, value] of rows.filter(Boolean)) {
-    const tr = table.insertRow();
-    tr.insertCell().textContent = label;
-    tr.insertCell().textContent = value;
+  if (p.db !== undefined) {
+    nodes.push(element('p', 'note', `Noise is the modelled 2022 level at the most exposed of ${p.dw} dwelling${p.dw === 1 ? '' : 's'}.`));
   }
-  root.append(title, table);
-
   if (p.est) {
-    const note = document.createElement('p');
-    note.className = 'note';
-    note.textContent = 'Height estimated from the floor count: this building is not in the lidar survey.';
-    root.append(note);
+    nodes.push(element('p', 'note', 'Height estimated from the floor count: this building is not in the lidar survey.'));
   }
-
-  const link = document.createElement('a');
-  link.href = `https://www.openstreetmap.org/${p.osm[0] === 'w' ? 'way' : 'relation'}/${p.osm.slice(1)}`;
-  link.target = '_blank';
-  link.rel = 'noopener';
-  link.textContent = 'View on OpenStreetMap';
-  root.append(link);
-  return root;
+  nodes.push(link(`https://www.openstreetmap.org/${p.osm[0] === 'w' ? 'way' : 'relation'}/${p.osm.slice(1)}`, 'View on OpenStreetMap'));
+  return nodes;
 }
 
 const map = new maplibregl.Map({
@@ -175,29 +223,71 @@ window.map = map; // handy in the browser console
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
+const LAYERS = ['lidar-buildings', 'lidar-roofs'];
+const TARGETS = [
+  { source: 'buildings', sourceLayer: 'buildings' },
+  { source: 'roofs', sourceLayer: 'roofs' },
+];
+
+// A building and its roof parts share an id, so they highlight together.
 let hovered = null;
 const setHover = (id) => {
   if (id === hovered) return;
-  const target = { source: 'buildings', sourceLayer: 'buildings' };
-  if (hovered !== null) map.setFeatureState({ ...target, id: hovered }, { hover: false });
-  if (id !== null) map.setFeatureState({ ...target, id }, { hover: true });
+  for (const target of TARGETS) {
+    if (hovered !== null) map.setFeatureState({ ...target, id: hovered }, { hover: false });
+    if (id !== null) map.setFeatureState({ ...target, id }, { hover: true });
+  }
   hovered = id;
   map.getCanvas().style.cursor = id === null ? '' : 'pointer';
 };
 
-map.on('mousemove', 'lidar-buildings', (e) => setHover(e.features[0].id));
-map.on('mouseleave', 'lidar-buildings', () => setHover(null));
+map.on('mousemove', LAYERS, (e) => setHover(e.features[0].id));
+map.on('mouseleave', LAYERS, () => setHover(null));
 
-map.on('click', 'lidar-buildings', (e) => {
-  new maplibregl.Popup({ maxWidth: '280px' })
-    .setLngLat(e.lngLat)
-    .setDOMContent(popupContent(e.features[0].properties))
-    .addTo(map);
+document.getElementById('mode').addEventListener('change', (e) => {
+  const mode = e.target.value;
+  map.setPaintProperty('lidar-buildings', 'fill-extrusion-color', buildingColour(mode));
+  map.setPaintProperty('lidar-roofs', 'fill-extrusion-color', buildingColour(mode, PLAIN_ROOF_COLOUR));
+  showLegend(mode);
 });
 
-for (const input of document.querySelectorAll('input[name="mode"]')) {
-  input.addEventListener('change', () => {
-    map.setPaintProperty('lidar-buildings', 'fill-extrusion-color', buildingColour(input.value));
-    showLegend(input.value);
-  });
-}
+const { clickableLayers, overlayContent } = createOverlays(map, {
+  tiles: TILES,
+  files: `${import.meta.env.BASE_URL}overlays`,
+  panel: document.getElementById('overlays'),
+  below: 'lidar-buildings',
+});
+
+const popupAt = (lngLat) => (nodes) => {
+  const root = element('div', 'building-popup');
+  root.append(...nodes);
+  new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(lngLat).setDOMContent(root).addTo(map);
+};
+
+// One click handler for everything, so a click opens a single popup: the point
+// feature under the cursor if there is one, else the building, and below
+// it the areas (districts, plans, ...) of the overlays that are switched on.
+map.on('click', (e) => {
+  const drawn = (layers) => layers.filter((id) => map.getLayer(id));
+  const near = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
+  const nodes = [];
+
+  const [point] = map.queryRenderedFeatures(near, { layers: drawn(clickableLayers('point')) });
+  const [solid] = map.queryRenderedFeatures(e.point, { layers: LAYERS });
+  if (point) {
+    nodes.push(...overlayContent(point));
+  } else if (solid) {
+    // A roof part only knows its building's id; the details are on the footprint.
+    const [building] = map.querySourceFeatures('buildings', { sourceLayer: 'buildings', filter: ['==', ['get', 'id'], solid.id] });
+    if (building) nodes.push(...buildingContent(building.properties));
+  }
+
+  const seen = new Set();
+  for (const area of map.queryRenderedFeatures(e.point, { layers: drawn(clickableLayers('area')) })) {
+    const key = `${area.layer.id}/${area.id ?? JSON.stringify(area.properties)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    nodes.push(...overlayContent(area, nodes.length > 0));
+  }
+  if (nodes.length) popupAt(e.lngLat)(nodes);
+});

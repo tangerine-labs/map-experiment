@@ -7,12 +7,15 @@
 Inputs:
   data/raw/osm/*.json            OSM footprints          (scripts/fetch_osm.py)
   data/raw/bbr/buildings.jsonl   BBR building records    (scripts/fetch_bbr.py)
+  data/raw/kk/*.geojson          Copenhagen Municipality layers (scripts/fetch_kk.py)
   DHM surface and terrain models, fetched here from Datafordeler's WCS at 1 m and
   cached in data/raw/dhm/. Needs DATAFORDELER_API_KEY in .env.
 
 Output:
   data/derived/buildings.parquet  one row per footprint (EPSG:25832) with heights,
-                                  construction year, use and floors
+                                  construction year, use and floors, and inside
+                                  Copenhagen Municipality also preservation value,
+                                  green roof and road noise
 
 Run with:  uv run scripts/build_buildings.py
 """
@@ -95,13 +98,13 @@ def load_footprints() -> gpd.GeoDataFrame:
 # --- Lidar heights ------------------------------------------------------------
 
 
-def fetch_coverage(coverage: str, x: int, y: int) -> np.ndarray:
+def fetch_coverage(coverage: str, x: int, y: int, pixels: int = TILE) -> np.ndarray:
     params = {
         "apikey": env("DATAFORDELER_API_KEY"),
         "SERVICE": "WCS", "REQUEST": "GetCoverage", "VERSION": "1.0.0",
         "COVERAGE": coverage, "FORMAT": "GTiff",
         "CRS": "EPSG:25832", "RESPONSE_CRS": "EPSG:25832",
-        "BBOX": f"{x},{y},{x + TILE},{y + TILE}", "WIDTH": TILE, "HEIGHT": TILE,
+        "BBOX": f"{x},{y},{x + TILE},{y + TILE}", "WIDTH": pixels, "HEIGHT": pixels,
     }
     request = urllib.request.Request(f"{WCS}?{urllib.parse.urlencode(params)}")
     for attempt in range(4):
@@ -136,7 +139,8 @@ def height_above_ground(x: int, y: int) -> np.ndarray:
 def lidar_heights(geometries: gpd.GeoSeries) -> pd.DataFrame:
     """Per-footprint height statistics from the 1 m surface-minus-terrain raster.
 
-    Returns a frame indexed like `geometries` with h50, h (90th percentile), hmax
+    Returns a frame indexed like `geometries` with hlow (15th percentile, about eaves
+    level), h50, h (90th percentile), hmax
     (99th percentile, so a single antenna or bird does not set it) and npx, the
     number of 1 m samples inside the footprint.
     """
@@ -179,6 +183,7 @@ def lidar_heights(geometries: gpd.GeoSeries) -> pd.DataFrame:
     grouped = samples.groupby("i")["v"]
     stats = pd.DataFrame(
         {
+            "hlow": grouped.quantile(0.15),
             "h50": grouped.quantile(0.5),
             "h": grouped.quantile(0.9),
             "hmax": grouped.quantile(0.99),
@@ -221,6 +226,82 @@ def join_bbr(buildings: gpd.GeoDataFrame) -> pd.DataFrame:
     return joined.groupby("index_right")[["year", "use", "floors"]].first()
 
 
+# --- Copenhagen Municipality layers ---------------------------------------------
+
+
+def load_kk(layer: str, columns: list[str]) -> gpd.GeoDataFrame:
+    path = RAW / "kk" / f"{layer}.geojson"
+    if not path.exists():
+        raise SystemExit(f"{path} is missing. Run scripts/fetch_kk.py first.")
+    # The files are in EPSG:25832, which GeoJSON has no way of saying.
+    layer = gpd.read_file(path, columns=columns).set_crs(25832, allow_override=True)
+    layer = layer[layer.geometry.notna()].reset_index(drop=True)
+    if layer.geom_type.iloc[0].endswith("Polygon"):
+        layer.geometry = shapely.make_valid(layer.geometry.values)
+    return layer
+
+
+def best_overlap(buildings: gpd.GeoDataFrame, other: gpd.GeoDataFrame, min_share: float = 0.5) -> pd.Series:
+    """For each footprint, the row of `other` that overlaps it most.
+
+    The municipality's layers use its own footprints, so the two sets never line
+    up exactly. A pair counts as the same building when the overlap covers at least
+    `min_share` of the smaller of the two outlines.
+    """
+    pairs = gpd.sjoin(buildings[["geometry"]], other[["geometry"]], predicate="intersects")
+    ours = buildings.geometry.loc[pairs.index].values
+    theirs = other.geometry.loc[pairs["index_right"]].values
+    overlap = shapely.area(shapely.intersection(ours, theirs))
+    smaller = np.minimum(shapely.area(ours), shapely.area(theirs))
+    pairs = pairs.assign(overlap=overlap)[overlap >= min_share * smaller]
+    return pairs.sort_values("overlap", ascending=False).groupby(level=0)["index_right"].first()
+
+
+def known_year(years) -> pd.Series:
+    """Construction years, without the 0 and 1000 the registers use for "unknown"."""
+    years = pd.to_numeric(years, errors="coerce")
+    return years.where((years > 1000) & (years <= pd.Timestamp.now().year))
+
+
+def join_municipal(buildings: gpd.GeoDataFrame) -> pd.DataFrame:
+    """Attributes from the municipality's layers, indexed like `buildings`.
+
+    Only footprints inside Copenhagen Municipality get any: the layers stop at its
+    boundary, so Frederiksberg and the neighbouring municipalities stay empty.
+    """
+    out = pd.DataFrame(index=buildings.index)
+
+    def attach(layer: gpd.GeoDataFrame, columns: dict) -> None:
+        match = best_overlap(buildings, layer)
+        for column, values in columns.items():
+            out[column] = pd.Series(values.loc[match.values].values, index=match.index)
+
+    # Preservation value on the SAVE scale, 1 (highest) to 9; other values mean "not assessed".
+    save = load_kk("fredede_bygninger_save", ["bevaringsvaerdi", "fredet", "opfoerelse_aar"])
+    value = pd.to_numeric(save["bevaringsvaerdi"], errors="coerce")
+    attach(save, {
+        "save": value.where(value.between(1, 9)),
+        "listed": save["fredet"] == "Fredet",
+        "save_year": known_year(save["opfoerelse_aar"]),
+    })
+
+    green = load_kk("groenne_tage", ["tagkonstruktion"])
+    attach(green, {"green": pd.Series(True, index=green.index)})
+
+    # Road noise is modelled per dwelling, one point for each. A building gets the
+    # level at its most exposed dwelling.
+    noise = load_kk("vejstoej_boliger_2022", ["lden", "lnight"])
+    noise.geometry = noise.geometry.centroid
+    inside = gpd.sjoin(noise, buildings[["geometry"]], predicate="within").groupby("index_right")
+    out["noise"] = inside["lden"].max().round(1)
+    out["noise_night"] = inside["lnight"].max().round(1)
+    out["dwellings"] = inside.size()
+
+    out["listed"] = out["listed"].fillna(False).astype(bool)
+    out["green"] = out["green"].fillna(False).astype(bool)
+    return out
+
+
 # --- Assemble -----------------------------------------------------------------
 
 
@@ -250,23 +331,33 @@ def main() -> None:
     buildings = buildings.join(join_bbr(buildings))
     print(f"{buildings['year'].notna().mean():.0%} of footprints matched a register record with a year")
 
+    buildings = buildings.join(join_municipal(buildings))
+    # The municipal layers carry register data of their own; use it where the
+    # coordinate join above found nothing.
+    buildings["year"] = buildings["year"].fillna(buildings["save_year"])
+    print(f"{buildings['year'].notna().mean():.0%} have a year after adding the municipal layers")
+    counts = {c: int(buildings[c].notna().sum()) for c in ("save", "noise")}
+    counts |= {c: int(buildings[c].sum()) for c in ("listed", "green")}
+    print("footprints with municipal data:", counts)
+
     # A footprint that reads as ground level was built after the lidar survey (or is
     # mapped wrongly). Where tags or the register say it is a real building, use
     # that estimate and mark it.
     buildings["hsrc"] = "lidar"
     estimate = buildings.apply(tagged_height, axis=1)
     use_estimate = (buildings["h"].fillna(0) < 2) & (estimate >= 5)
-    buildings.loc[use_estimate, ["h", "hmax", "h50"]] = np.nan
+    buildings.loc[use_estimate, ["h", "hmax", "h50", "hlow"]] = np.nan
     buildings.loc[use_estimate, "h"] = estimate[use_estimate]
     buildings.loc[use_estimate, "hsrc"] = "estimate"
     print(f"{int(use_estimate.sum())} buildings missing from the lidar use a floor-count estimate")
 
     buildings["h"] = buildings["h"].fillna(0)
-    for column in ("h", "hmax", "h50"):
+    for column in ("h", "hmax", "h50", "hlow"):
         buildings[column] = buildings[column].round(1)
 
     DERIVED.mkdir(parents=True, exist_ok=True)
-    columns = ["osm_id", "name", "building", "architect", "wikidata", "area", "h", "h50", "hmax", "npx", "hsrc", "year", "use", "floors", "geometry"]
+    columns = ["osm_id", "name", "building", "architect", "wikidata", "area", "h", "hlow", "h50", "hmax", "npx", "hsrc", "year", "use", "floors",
+               "save", "listed", "green", "noise", "noise_night", "dwellings", "geometry"]
     buildings[columns].to_parquet(DERIVED / "buildings.parquet")
     print(f"wrote {len(buildings)} buildings to data/derived/buildings.parquet")
     print(buildings[["h", "h50", "hmax", "year", "floors"]].describe().round(1).to_string())
