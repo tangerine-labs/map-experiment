@@ -5,6 +5,12 @@
 //             degrees, metres from it to the camera, degrees from straight down,
 //             and the compass direction looked in, clockwise from true north
 //   viewport  { width, height } of the canvas in CSS pixels
+//
+// Added by overlays.js:
+//   overlays       ids of the overlays that are switched on
+//   overlayErrors  { id: message } for those that could not be loaded
+//   labels         names on the map: [{ key, text, colour, position: [x, y, z] }]
+//   selection      what the popup shows: { anchor: [x, y, z], sections, overlays }, or null
 
 export function createStore(initial) {
   let state = initial;
