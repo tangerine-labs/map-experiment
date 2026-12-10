@@ -23,6 +23,13 @@ npm run dev      # http://localhost:5173
 The built data is in the repository (`public/`), so the viewer runs without any of the data steps
 below.
 
+Moving about: drag to move the view, turn the wheel or pinch to zoom, and drag with the right
+button (or with ctrl, or with two fingers together) to turn and tilt it; two fingers turning about
+each other turn the map with them. A double click comes a zoom level closer to the place clicked,
+and with shift goes a level back. When the map has the focus (tab to it, or click it), the arrow
+keys move the view by 100 pixels, plus and minus zoom by a level, and shift with the arrow keys
+turns it by 15 degrees or tilts it by 10.
+
 ```sh
 npm run build    # the site, to dist/
 npm run preview  # serves dist/
@@ -36,7 +43,8 @@ address of another server as an argument (`npm run test:smoke -- http://localhos
 checks that the ground, the buildings and the trees are drawn within the budget of 300 draw calls
 and 4 million triangles a frame; that a link written before the viewer was rewritten opens the
 view it always did; that buildings, trees, dots and areas are hovered and clicked, and that a
-building inside an area is shown before the area; that every overlay switches on and off and the
+building inside an area is shown before the area; that the keys, the double click, a drag and
+fingers on a touch screen move the view, and that a drag selects nothing; that every overlay switches on and off and the
 areas' names show; that buildings are recoloured; that night falls and lifts again with the street
 lamps lit; that nothing is drawn while nothing changes, by day or by night, with everything
 switched on; that the browser's console stays free of errors; and that no request
@@ -55,7 +63,7 @@ The URL hash is `#zoom/latitude/longitude/bearing/pitch`, with the zoom levels o
 | `src/overlays.js` | Wiring for the overlays: loading, drawing, their names, and what is under a point |
 | `src/select.js` | The one answer to what is under the pointer, and what a click selects |
 | `src/state.js` | The one store that the scene and the interface share |
-| `src/geo/` | Projection, tile grid, zoom, framing and URL hash, points on the screen, the shape of a tree, the light of day and of night, the box the shadows cover and a street lamp's pool of light: pure functions, with tests |
+| `src/geo/` | Projection, tile grid, zoom, framing and URL hash, what the keys and a twist of two fingers do to the view, points on the screen, the shape of a tree, the light of day and of night, the box the shadows cover and a street lamp's pool of light: pure functions, with tests |
 | `src/modes.js`, `src/materials.js` | Colour modes and building materials: data and pure functions, with tests |
 | `src/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles, the table of trees, the overlays and the street lamps; height lookup; the tile store they share. Pure, with tests |
 | `src/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, overlays, night and its street lamps, picking |

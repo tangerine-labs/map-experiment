@@ -10,7 +10,9 @@
 //     and the credits follow what is on;
 //   - the trees can be switched off and buildings recoloured;
 //   - night falls and lifts again, with the street lamps lit;
-//   - the details stay inside a phone's screen;
+//   - the keyboard, the double click and a drag move the view, and a drag
+//     selects nothing;
+//   - the details stay inside a phone's screen, and fingers move the view;
 //   - nothing is drawn while nothing changes, by day or by night, the console
 //     stays clean and no request goes to another server.
 //
@@ -411,6 +413,96 @@ const idle = await page.evaluate(() => window.app.frames());
 await page.waitForTimeout(1000);
 check((await page.evaluate(() => window.app.frames())) === idle, 'and no frame is drawn for them while nothing changes');
 
+// --- Keys, the double click and a drag -----------------------------------------
+
+await open(VIEWS['inner-city']);
+const viewNow = (target = page) => target.evaluate(() => window.app.state.get().camera);
+const atRest = async (target = page) => {
+  await target.waitForTimeout(500); // the controls ease to a stop
+  await frameOn(target);
+};
+// What a key or a gesture did to the view.
+const change = async (act, target = page) => {
+  const from = await viewNow(target);
+  await act();
+  await atRest(target);
+  const to = await viewNow(target);
+  const turn = ((to.bearing - from.bearing + 540) % 360) - 180;
+  return { east: (to.lon - from.lon) * 111320 * Math.cos((from.lat * Math.PI) / 180), north: (to.lat - from.lat) * 111320, zoom: Math.log2(from.distance / to.distance), turn, tilt: to.pitch - from.pitch };
+};
+const still = ({ east, north, zoom, turn, tilt }, ...but) => Object.entries({ move: Math.hypot(east, north) / 50, zoom, turn, tilt }).every(([name, value]) => but.includes(name) || Math.abs(value) < 0.02);
+
+await page.keyboard.press('Tab');
+const focus = await page.evaluate(() => {
+  const canvas = document.getElementById('scene');
+  return { on: document.activeElement === canvas, shown: canvas.matches(':focus-visible') && getComputedStyle(canvas).outlineStyle !== 'none' };
+});
+check(focus.on && focus.shown, 'the first tab stop is the map, and it shows that it has the focus');
+await shot('focus');
+const right = await change(() => page.keyboard.press('ArrowRight'));
+const up = await change(() => page.keyboard.press('ArrowUp'));
+// The view looks north-east by east: right is south-east of it, and up is ahead.
+check(right.east > 20 && right.north < -10 && up.east > 20 && up.north > 20 && still(right, 'move') && still(up, 'move'), `the arrow keys move the view (${Math.hypot(right.east, right.north).toFixed(0)} m to the right, ${Math.hypot(up.east, up.north).toFixed(0)} m ahead)`);
+const undone = await change(async () => {
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowDown');
+});
+check(Math.hypot(undone.east + right.east + up.east, undone.north + right.north + up.north) < 0.5, 'and back again');
+const turned = await change(() => page.keyboard.press('Shift+ArrowRight'));
+const tilted = await change(() => page.keyboard.press('Shift+ArrowUp'));
+check(Math.abs(turned.turn - 15) < 0.01 && still(turned, 'turn') && Math.abs(tilted.tilt - 10) < 0.01 && still(tilted, 'tilt'), 'with shift they turn it by 15 degrees and tilt it by 10');
+await page.keyboard.press('Shift+ArrowLeft');
+await page.keyboard.press('Shift+ArrowDown');
+const closer = await change(() => page.keyboard.press('+'));
+const further = await change(() => page.keyboard.press('-'));
+check(Math.abs(closer.zoom - 1) < 1e-6 && Math.abs(further.zoom + 1) < 1e-6 && still(closer, 'zoom'), 'plus and minus zoom by a level');
+await page.focus('#mode');
+const elsewhereKeyed = await change(() => page.keyboard.press('ArrowUp'));
+check(still(elsewhereKeyed), 'the keys are the map\'s only while it has the focus');
+await page.selectOption('#mode', 'plain');
+
+// The place double-clicked stays under the pointer while the view comes a level closer.
+const clicked = { x: 1000, y: 300 };
+const place = await page.evaluate(({ x, y }) => window.app.projector.place(x, y, window.app.picking.depthAt(x, y)), clicked);
+const doubled = await change(() => page.mouse.dblclick(clicked.x, clicked.y));
+const now = await page.evaluate((at) => {
+  const { width, height } = window.app.state.get().viewport;
+  const seen = window.app.camera.position.clone().set(...at).project(window.app.camera);
+  return [((seen.x + 1) / 2) * width, ((1 - seen.y) / 2) * height];
+}, place);
+check(Math.abs(doubled.zoom - 1) < 1e-6 && Math.hypot(now[0] - clicked.x, now[1] - clicked.y) < 6, `a double click comes a level closer to the place clicked (it is ${Math.hypot(now[0] - clicked.x, now[1] - clicked.y).toFixed(1)} px from the pointer afterwards)`);
+await page.keyboard.press('Escape');
+const out = await change(async () => {
+  await page.keyboard.down('Shift');
+  await page.mouse.dblclick(clicked.x, clicked.y);
+  await page.keyboard.up('Shift');
+});
+check(Math.abs(out.zoom + 1) < 1e-6, 'and with shift a level back');
+await page.keyboard.press('Escape');
+await frame();
+
+// A drag moves the view and selects nothing, on a building as anywhere.
+const grab = (await scan()).building;
+if (grab) {
+  const dragged = await change(async () => {
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
+    await page.mouse.up();
+  });
+  check(Math.hypot(dragged.east, dragged.north) > 10 && still(dragged, 'move'), `a drag moves the view (${Math.hypot(dragged.east, dragged.north).toFixed(0)} m)`);
+  check(await page.evaluate(() => window.app.state.get().selection === null && document.getElementById('details').hidden), 'and does not open the details of the building it started on');
+} else {
+  check(false, 'a building to drag from is found');
+}
+const spun = await change(async () => {
+  await page.mouse.move(700, 500);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(760, 520, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+});
+check(Math.abs(spun.turn) > 5 && Math.abs(spun.tilt) > 1 && still(spun, 'turn', 'tilt'), `a drag with the right button turns and tilts it (${spun.turn.toFixed(0)} and ${spun.tilt.toFixed(0)} degrees)`);
+
 // --- A phone ------------------------------------------------------------------
 
 const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -446,6 +538,30 @@ if (tap) {
 } else {
   check(false, 'a building is found on the phone\'s screen');
 }
+
+// Fingers, sent to the browser as touches. A real hand is not this steady.
+const touches = await phone.context().newCDPSession(phone);
+const send = (type, points) => touches.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+const gesture = async (...steps) => {
+  await send('touchStart', steps[0]);
+  for (let k = 1; k < steps.length; k++) {
+    for (let i = 1; i <= 8; i++) await send('touchMove', steps[k].map(([x, y], f) => [steps[k - 1][f][0] + ((x - steps[k - 1][f][0]) * i) / 8, steps[k - 1][f][1] + ((y - steps[k - 1][f][1]) * i) / 8]));
+  }
+  await send('touchEnd', []);
+};
+await phone.evaluate(() => {
+  document.getElementById('panel').open = false; // it lies over the map
+  window.app.state.set({ selection: null, overlays: [] });
+});
+const slid = await change(() => gesture([[200, 400]], [[260, 460]]), phone);
+check(Math.hypot(slid.east, slid.north) > 10 && still(slid, 'move') && (await phone.evaluate(() => window.app.state.get().selection === null)), `one finger moves the view (${Math.hypot(slid.east, slid.north).toFixed(0)} m) and selects nothing`);
+const pinched = await change(() => gesture([[150, 400], [250, 400]], [[100, 400], [300, 400]]), phone);
+check(Math.abs(pinched.zoom - 1) < 0.05 && still(pinched, 'zoom'), `two fingers moving apart to twice as far zoom in a level (${pinched.zoom.toFixed(2)})`);
+const raised = await change(() => gesture([[150, 400], [250, 400]], [[150, 340], [250, 340]]), phone);
+check(raised.tilt > 5 && still(raised, 'tilt'), `two fingers moving up tilt the view (${raised.tilt.toFixed(0)} degrees)`);
+const around = (degrees) => [-1, 1].map((side) => [200 + side * 60 * Math.cos((degrees * Math.PI) / 180), 400 + side * 60 * Math.sin((degrees * Math.PI) / 180)]);
+const twisted = await change(() => gesture(around(0), around(10), around(20), around(30)), phone);
+check(twisted.turn < -15 && twisted.turn > -25 && still(twisted, 'turn'), `two fingers turning 30 degrees about each other turn the map with them (${twisted.turn.toFixed(0)} degrees, the first 10 not counted)`);
 
 // --- Night ---------------------------------------------------------------------
 

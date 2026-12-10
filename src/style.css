@@ -18,6 +18,12 @@ body {
   outline: none;
 }
 
+/* The map takes the keys while it has the focus: show that it has, when it got it from the keyboard. */
+#scene:focus-visible {
+  outline: 3px solid #4b8bd6;
+  outline-offset: -3px;
+}
+
 #message {
   position: absolute;
   top: 40%;
