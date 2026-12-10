@@ -126,15 +126,13 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
   const tone = [1, 3, 5].map((at) => parseInt(LAMP_COLOUR.slice(at, at + 2), 16) / 255);
 
   // Per lamp: where it stands, the radius of its pool, and the plane of the ground there.
-  const x = new Float32Array(count);
-  const z = new Float32Array(count);
+  const { x, z } = lamps;
   const radius = new Float32Array(count);
   const plane = new Float32Array(count * 3); // height, rise per metre eastward and southward
   const byCell = new Map(); // "column/row" -> its lamps
   const squares = new Map(); // "kx/ky" -> the lamps on that square of terrain
   const into = (map, key, i) => (map.get(key) ?? map.set(key, []).get(key)).push(i);
   for (let i = 0; i < count; i++) {
-    [x[i], z[i]] = frame.lonLatToLocal(lamps.lon[i], lamps.lat[i]);
     radius[i] = lamps.mast[i] * POOL_REACH;
     into(byCell, `${Math.floor(x[i] / CELL)}/${Math.floor(z[i] / CELL)}`, i);
     into(squares, squareAt(...frame.toUtm(x[i], z[i])).join('/'), i);

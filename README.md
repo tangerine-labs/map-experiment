@@ -118,8 +118,9 @@ darker colours darkened further, which brings every colour of it within 12 of 25
 palette in `scripts/build_ground.py`: water is the darkest thing, roads the lightest. Trees are
 their own colours at a third.
 
-The only lights are the municipality's 28,400 street lamps, fetched the first time night falls
-(`public/overlays/lights.geojson`, 5.1 MB, 0.4 MB compressed). Each is a pool of warm light on the
+The only lights are the municipality's 28,400 street lamps: the overlay of street lights
+(`public/overlays/lights.geojson`, 5.1 MB, 0.4 MB compressed), read once, the first time night
+falls or the overlay is switched on, whichever comes first. Each is a pool of warm light on the
 ground under its mast, one instanced square that adds to what is under it, lying on the plane that
 fits the terrain there. The register describes the mast and not the lamp. So the mast's height,
 which is written into the description of three masts in four (5 m is used for the rest), sets how

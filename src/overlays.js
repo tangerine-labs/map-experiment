@@ -34,6 +34,7 @@ const NAME_SCALE = 4; // the picture of depths that is looked at is this many ti
  *   pick(x, y, solid)        the dot and the areas under a pixel
  *   sources()                the credits for the overlays that are on
  *   get(id)                  an overlay's numbers, while it is on
+ *   load(id)                 a promise of an overlay's numbers, on or off: read once, whoever asks
  *   mark(position)           ring a spot on the ground, or none with null
  *   stats()                  what is drawn and what it cost, for measuring
  */
@@ -207,6 +208,12 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
     },
 
     sources: () => overlaySources(state.get().overlays),
+
+    /**
+     * A promise of the overlay with this id, whether it is on or not. The file
+     * is fetched and read once, for this and for switching it on.
+     */
+    load: (id) => loader.load(id),
 
     /** The loaded overlay with this id (see data/overlays.js), if it is on. */
     get: (id) => shown.get(id),

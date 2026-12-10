@@ -480,6 +480,12 @@ const night = await page.evaluate(() => ({ state: window.app.state.get().night, 
 check(night.state === true && night.preset === 'night', 'the switch makes it night');
 check(/[?&]night=1/.test(night.url) && night.url.includes('#15.5/'), `and the URL keeps it beside the view (${night.url})`);
 check(lampRequests.length === 1, 'the street lamps are fetched once');
+// The dots of the overlay are made from the same reading of the file.
+await switchOn(['lights']);
+const both = await page.evaluate(() => ({ dots: window.app.overlays.stats().dots, pools: window.app.night.stats().lamps.pools, lamps: window.app.night.stats().lamps.lamps }));
+check(lampRequests.length === 1 && both.dots === both.lamps && both.pools > 100, `and not again for the overlay of street lights: ${both.dots} dots and ${both.pools} pools from one file`);
+await shot('night-lights');
+await switchOn([]);
 check(night.stats.lamps?.lamps > 20000 && night.stats.lamps.pools > 100 && night.stats.lamps.pools < night.stats.lamps.lamps, `pools of light are drawn under the lamps in view (${night.stats.lamps?.pools} of ${night.stats.lamps?.lamps})`);
 check(night.drawn.calls === dayDrawn.calls + 1 && night.drawn.triangles === dayDrawn.triangles + 2 * night.stats.lamps.pools, `in one draw call more than by day (${night.drawn.calls}), two triangles a pool`);
 check(night.sky.strength === 0 && !night.drawn.shadows, 'no shadows are drawn at night');

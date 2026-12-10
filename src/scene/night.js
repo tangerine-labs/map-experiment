@@ -2,7 +2,7 @@
 // with it: the sky, the sun or the moonlight and the haze (sky.js), the tint of
 // the ground's picture (terrain.js) and of the trees, all from one preset of
 // geo/light.js. At night it also draws the light of the street lamps
-// (lamps.js), which are fetched the first time night falls and not before.
+// (lamps.js), which are asked for the first time night falls and not before.
 //
 // A change is made once, when the flag changes, and asks for one frame. Nothing
 // here runs between frames.

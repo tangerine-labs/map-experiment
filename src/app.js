@@ -3,7 +3,7 @@
 // and the interface never touches three.
 import './style.css';
 import { loadBuildings } from './data/buildings.js';
-import { loadLamps } from './data/lamps.js';
+import { lampsOf } from './data/lamps.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
 import { loadTrees } from './data/trees.js';
@@ -172,13 +172,6 @@ async function start() {
   state.subscribe(follow);
   follow(state.get());
 
-  // Day or night, with the street lamps fetched the first time night falls.
-  const night = createNight({
-    scene, state, frame, sky, ground, terrain, camera, invalidate, beforeDraw,
-    trees: () => forest,
-    loadLamps: () => loadLamps(`${import.meta.env.BASE_URL}overlays/lights.geojson`),
-  });
-
   setCamera(camera);
 
   // The trees arrive after the ground is on screen.
@@ -207,6 +200,14 @@ async function start() {
     invalidate,
     depths: picking.depths,
     labels: document.getElementById('labels'),
+  });
+
+  // Day or night. The street lamps are the overlay of street lights, read the
+  // first time either the night or the overlay asks for it.
+  const night = createNight({
+    scene, state, frame, sky, ground, terrain, camera, invalidate, beforeDraw,
+    trees: () => forest,
+    loadLamps: () => overlays.load('lights').then(lampsOf),
   });
 
   // One answer to what is under the pointer, and one thing a click does.

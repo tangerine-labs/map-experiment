@@ -1,6 +1,6 @@
-// The street lamps of Københavns Kommune's lighting register, as the overlay
-// file has them (public/overlays/lights.geojson, written by
-// scripts/build_overlays.py): a point per mast, with the mast's description and
+// The street lamps of Københavns Kommune's lighting register, as the overlay of
+// street lights has them (public/overlays/lights.geojson, written by
+// scripts/build_overlays.py, read by data/overlays.js): a point per mast, with the mast's description and
 // the date it was put up. The register says nothing of the lamp itself, neither
 // its power nor its colour. What it does say, for three masts in four, is how
 // tall the mast is: it is written into the description.
@@ -28,31 +28,27 @@ export function mastHeight(description) {
 }
 
 /**
- * The lamps of a GeoJSON collection of points, as a table:
+ * The lamps of the loaded overlay of street lights (data/overlays.js), as a
+ * table. The overlay is the one reading of the file: the dots on the map and
+ * the light at night are both made from it.
  *
  *   count     how many
- *   lon, lat  degrees, one of each per lamp
+ *   x, z      metres in the viewer's frame, one of each per lamp
  *   mast      metres, the mast's height: the register's where it gives one, else USUAL_MAST
  *   measured  how many of the heights are the register's
  */
-export function parseLamps(collection) {
-  const points = collection.features.filter((feature) => feature.geometry?.type === 'Point');
-  const lon = new Float64Array(points.length);
-  const lat = new Float64Array(points.length);
-  const mast = new Float32Array(points.length);
+export function lampsOf({ positions, properties }) {
+  const count = properties.length;
+  const x = new Float32Array(count);
+  const z = new Float32Array(count);
+  const mast = new Float32Array(count);
   let measured = 0;
-  points.forEach((feature, i) => {
-    [lon[i], lat[i]] = feature.geometry.coordinates;
-    const height = mastHeight(feature.properties?.type);
+  for (let i = 0; i < count; i++) {
+    x[i] = positions[i * 3];
+    z[i] = positions[i * 3 + 2];
+    const height = mastHeight(properties[i]?.type);
     if (height !== null) measured++;
     mast[i] = height ?? USUAL_MAST;
-  });
-  return { count: points.length, lon, lat, mast, measured };
-}
-
-/** Fetch and read the lamps at `url`. */
-export async function loadLamps(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load the street lamps (${response.status})`);
-  return parseLamps(await response.json());
+  }
+  return { count, x, z, mast, measured };
 }

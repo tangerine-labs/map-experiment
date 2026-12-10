@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { USUAL_MAST, mastHeight, parseLamps } from './lamps.js';
+import { createFrame } from '../geo/projection.js';
+import { USUAL_MAST, lampsOf, mastHeight } from './lamps.js';
+import { buildOverlay, overlayById, settle } from './overlays.js';
 
 describe('mastHeight', () => {
   test("reads the height out of the register's description of a mast", () => {
@@ -33,7 +35,8 @@ describe('mastHeight', () => {
   });
 });
 
-describe('parseLamps', () => {
+describe('lampsOf', () => {
+  const frame = createFrame([724000, 6176000]);
   const point = (lon, lat, type) => ({ type: 'Feature', properties: { type, installed: '2015-08-17' }, geometry: { type: 'Point', coordinates: [lon, lat] } });
   const collection = {
     type: 'FeatureCollection',
@@ -44,16 +47,27 @@ describe('parseLamps', () => {
       point(12.59, 55.7, null),
     ],
   };
+  const overlay = buildOverlay(overlayById('lights'), collection, frame);
 
-  test('keeps every point, where it is', () => {
-    const lamps = parseLamps(collection);
+  test('keeps every dot of the overlay, where it is', () => {
+    const lamps = lampsOf(overlay);
     expect(lamps.count).toBe(3);
-    expect([...lamps.lon]).toEqual([12.57, 12.58, 12.59]);
-    expect([...lamps.lat]).toEqual([55.68, 55.69, 55.7]);
+    [[12.57, 55.68], [12.58, 55.69], [12.59, 55.7]].forEach(([lon, lat], i) => {
+      const [x, z] = frame.lonLatToLocal(lon, lat);
+      expect(lamps.x[i]).toBeCloseTo(x, 2);
+      expect(lamps.z[i]).toBeCloseTo(z, 2);
+    });
+  });
+
+  test('is not moved when the overlay is stood on the ground', () => {
+    const lamps = lampsOf(overlay);
+    const before = [...lamps.x, ...lamps.z];
+    settle(overlay, () => 12);
+    expect([...lamps.x, ...lamps.z]).toEqual(before);
   });
 
   test("gives a mast the register's height, or the usual one where it has none, and says how many are the register's", () => {
-    const lamps = parseLamps(collection);
+    const lamps = lampsOf(overlay);
     expect([...lamps.mast]).toEqual([6, USUAL_MAST, USUAL_MAST]);
     expect(lamps.measured).toBe(1);
   });
