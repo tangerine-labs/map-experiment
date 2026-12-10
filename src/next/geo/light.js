@@ -153,7 +153,7 @@ export const PRESETS = {
     exposure: 1,
     ground: [0.145, 0.155, 0.18],
     groundContrast: 1.6,
-    trees: [0.45, 0.4, 0.5],
+    trees: [0.32, 0.3, 0.38],
     dither: true,
   },
 };

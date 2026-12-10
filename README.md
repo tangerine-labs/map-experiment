@@ -42,11 +42,11 @@ here; the compass and the bearing in the URL are true, and the geometry is left 
 | --- | --- |
 | `src/next/app.js` | Wiring only |
 | `src/next/state.js` | The one store that the scene and the interface share |
-| `src/next/geo/` | Projection, tile grid, zoom, framing and URL hash, the shape of a tree, the sky's colours and the box the shadows cover: pure functions, with tests |
+| `src/next/geo/` | Projection, tile grid, zoom, framing and URL hash, the shape of a tree, the light of day and of night, the box the shadows cover and a street lamp's pool of light: pure functions, with tests |
 | `src/next/modes.js`, `materials.js` | Colour modes and building materials: data and pure functions, with tests |
-| `src/next/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles and the table of trees; height lookup; the tile store they share |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, picking. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, layer switches, compass, scale, URL hash, colour menu and legend, building and tree details. Never imports three |
+| `src/next/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles, the table of trees and the street lamps; height lookup; the tile store they share |
+| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, night and its street lamps, picking. Touches no page element but its canvas |
+| `src/next/ui/` | Attribution, layer switches, the night switch, compass, scale, URL hash, colour menu and legend, building and tree details. Never imports three |
 
 ```sh
 npm test         # unit tests
@@ -58,7 +58,8 @@ The second command needs Chrome on the machine and nothing installed in the proj
 that the ground, the buildings and the trees are drawn within the budget of 300 draw calls and
 4 million triangles a frame, that the view is framed as the viewer above frames it, that buildings
 and trees are hovered and clicked, that the trees can be switched off, that buildings are
-recoloured, that nothing is drawn while nothing changes, and that no request leaves the server.
+recoloured, that night falls and lifts again with the street lamps lit, that nothing is drawn
+while nothing changes, by day or by night, and that no request leaves the server.
 
 **Ground.** The map on the ground is our own drawing of OpenStreetMap's land use, water, roads,
 railways and paths (`public/data/ground/`): flat colours, no labels and no buildings. The whole
@@ -88,6 +89,30 @@ street-coloured ground. No building is mirrored in another or in the water. A me
 plainly, as a sheen that follows the view. Glass walls are as smooth as the register says, but
 glass turns back only a few percent of what falls on it squarely, so from above a glass building
 looks like any other; brick, tile and felt show no mirror image at all.
+
+**Night.** The switch in the panel changes the light, not the colours: the same scene under the
+night preset of `src/next/geo/light.js`, and "?night=1" in the URL, before the hash, keeps it. The
+sky is a dark dome that lightens a little towards the horizon, with no moon and no stars in it. A
+level surface gets about a fifth of the day's light, slightly cooler, from the sky, from a weak
+light opposite and from moonlight that has a direction and casts no shadows, so roof shapes and
+walls still read. A colour of a colour mode keeps its hue (within 12 degrees, 4 for most) and is
+drawn at about 0.4 of its legend swatch's brightness; the legend itself is left as it is. Mirrors
+show the night sky, which is kept dimmer in them than a white wall in the open, so metal and glass
+neither glow nor turn black. The ground's picture is the day's, multiplied by a dark tint, with its
+darker colours darkened further, which brings every colour of it within 12 of 255 of the night
+palette in `scripts/build_ground.py`: water is the darkest thing, roads the lightest. Trees are
+their own colours at a third.
+
+The only lights are the municipality's 28,400 street lamps, fetched the first time night falls
+(`public/overlays/lights.geojson`, 5.1 MB, 0.4 MB compressed). Each is a pool of warm light on the
+ground under its mast, one instanced square that adds to what is under it, lying on the plane that
+fits the terrain there. The register describes the mast and not the lamp. So the mast's height,
+which is written into the description of three masts in four (5 m is used for the rest), sets how
+wide the pool is, three mast heights in radius, and how the light falls off is that of a bare
+lamp at that height; the colour and the brightness are one choice for all lamps. No lamp lights a
+wall or a tree, and nothing is lit that is not a lamp in the register: no windows, no traffic.
+There are no lamps outside Copenhagen Municipality, so Frederiksberg is dark. 92% of the lamps
+stand within 5 m of a road, path or square of the ground's picture, and 99% within 10 m.
 
 **Trees.** All 74,604 trees of the municipal register are drawn, from one table
 (`public/data/trees/`, 9.3 MB, about 5 MB compressed). The 62,084 that the lidar shows each have
@@ -208,4 +233,4 @@ npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; 
 | `scripts/check_building_tiles.py` | Checks those tiles against the data they were built from (`--validator` also runs the Khronos glTF validator) |
 | `scripts/build_trees.py` | Measures every tree of the municipal register in the 0.4 m lidar surface, stands it on the ground of those height grids and writes `data/derived/trees.parquet`, the table `public/data/trees/trees.bin` with its description `index.json`, and the trees' entry in `manifest.json` |
 | `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |
-| `scripts/build_ground.py` | Draws OpenStreetMap's land use, water, roads and paths as flat-coloured images for the three.js viewer to lay on the terrain: one per square kilometre at 1 m per pixel and the whole area at 8 m in `public/data/ground/`, and the ground's entry in the manifest |
+| `scripts/build_ground.py` | Draws OpenStreetMap's land use, water, roads and paths as flat-coloured images for the three.js viewer to lay on the terrain: one per square kilometre at 1 m per pixel and the whole area at 8 m in `public/data/ground/`, and the ground's entry in the manifest. With `--night`, the same in the night palette into `data/derived/ground-night`, to compare the viewer's night against |

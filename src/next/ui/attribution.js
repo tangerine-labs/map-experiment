@@ -18,6 +18,7 @@ export const SOURCES = [
   { text: 'Ground map and footprints © OpenStreetMap contributors', licence: 'ODbL' },
   { text: '3D city model, preservation values and green roofs © Københavns Kommune', licence: 'CC BY 4.0' },
   { text: 'Road noise from Københavns Kommune', licence: 'CC0 1.0' },
+  { text: 'Street lamps from Københavns Kommune', licence: 'CC0 1.0' },
 ];
 
 /** Fill `element` with the credits for `sources`. */
