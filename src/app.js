@@ -206,6 +206,8 @@ async function start() {
   // first time either the night or the overlay asks for it.
   const night = createNight({
     scene, state, frame, sky, ground, terrain, camera, invalidate, beforeDraw,
+    buildings: city,
+    plain: DEFAULT_MODE,
     trees: () => forest,
     loadLamps: () => overlays.load('lights').then(lampsOf),
   });

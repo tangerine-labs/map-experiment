@@ -621,12 +621,32 @@ for (const mode of modes) {
   check(legendShown === (mode !== 'plain'), `${mode} at night: ${mode === 'plain' ? 'no legend' : 'legend shown'}`);
   await shot(`night-mode-${mode}`);
 }
+check(await page.evaluate(() => window.app.night.stats().boost > 1 && /By night/.test(document.getElementById('legend').innerText)), 'in a colour mode the buildings get more light at night, and the legend says that its colours are the day\'s');
 const coloured = await brightness();
 await page.selectOption('#mode', 'height');
 await frame();
 check((await brightness()).mean !== coloured.mean, 'and buildings are recoloured at night');
 await page.selectOption('#mode', 'plain');
 await frame();
+check(await page.evaluate(() => window.app.night.stats().boost === 1), 'and no more than the rest without one');
+
+// The overlays by night: dimmed dots, outlines that can be seen, light names.
+await switchOn(EVERY);
+await page.mouse.move(120, 60);
+const overlaid = await page.evaluate(() => {
+  const name = document.querySelector('.map-label');
+  const [red, green, blue] = getComputedStyle(name).color.match(/\d+/g).map(Number);
+  return { night: document.documentElement.classList.contains('night'), ink: 0.2126 * red + 0.7152 * green + 0.0722 * blue, pools: window.app.night.stats().lamps.pools, ...window.app.overlays.stats() };
+});
+check(overlaid.night && overlaid.ink > 150, `by night the names are in light letters (brightness ${overlaid.ink.toFixed(0)} of 255)`);
+check(overlaid.dots > 1000 && overlaid.pieces > 100 && overlaid.pools > 100, 'and every overlay is drawn together with the lamps\' light');
+const lit = await brightness();
+check(lit.mean < dayLight.mean / 2, `without lighting up the night (mean ${lit.mean.toFixed(0)} of 255 against ${nightLight.mean.toFixed(0)} without them)`);
+await shot('night-overlays');
+const overlaidFrames = await page.evaluate(() => window.app.frames());
+await page.waitForTimeout(1000);
+check((await page.evaluate(() => window.app.frames())) === overlaidFrames, 'and no frame is drawn at night with every overlay on while nothing changes');
+await switchOn([]);
 
 // A link with the night in it opens at night, at the same view.
 await page.reload();

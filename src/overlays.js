@@ -1,7 +1,7 @@
 // Wiring for the overlays and their names: loads an overlay when it is switched
 // on, stands it on the ground, hands it to the scene and to the interface, and
 // answers which of its dots and areas lie under a point of the screen.
-import { OVERLAYS, areasAt, createOverlayLoader, drawnAt, nearestPoint, overlaySources, pointRadius, pointRim, settle } from './data/overlays.js';
+import { NIGHT_NAME, OVERLAYS, areasAt, createOverlayLoader, drawnAt, nearestPoint, nightColour, overlaySources, pointRadius, pointRim, settle } from './data/overlays.js';
 import { hiddenBehind, toScreen } from './geo/screen.js';
 import { distanceToZoom, metresPerPixel } from './geo/view.js';
 import { createOverlayScene, liftAt } from './scene/overlays.js';
@@ -52,7 +52,7 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
 
   function listLabels() {
     const labels = OVERLAYS.filter((item) => shown.has(item.id)).flatMap((item) =>
-      shown.get(item.id).labels?.map((label) => ({ key: `${item.id}/${label.feature}`, text: label.text, colour: item.colour, position: label.position })) ?? [],
+      shown.get(item.id).labels?.map((label) => ({ key: `${item.id}/${label.feature}`, text: label.text, colour: item.colour, nightColour: nightColour(item.colour, NIGHT_NAME), position: label.position })) ?? [],
     );
     state.set({ labels });
   }
@@ -89,8 +89,12 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
   }
 
   let asked = [];
-  let seen = { camera: null, viewport: null };
+  let seen = { camera: null, viewport: null, night: false };
   const follow = (next) => {
+    if (Boolean(next.night) !== Boolean(seen.night)) {
+      drawing.setNight(Boolean(next.night));
+      invalidate();
+    }
     if (next.camera !== seen.camera || next.viewport !== seen.viewport) {
       drawing.setView({ zoom: zoomOf(next), distance: next.camera.distance, height: next.viewport.height });
     }

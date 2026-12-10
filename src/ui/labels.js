@@ -1,5 +1,6 @@
 // Names on the map, as page elements in the system font. `state.labels` lists
-// them, most important first: { key, text, colour, position: [x, y, z] }. Their
+// them, most important first: { key, text, colour, nightColour, position:
+// [x, y, z] }, with the colour of the letters by day and by night. Their
 // places on the screen are worked out in update(), which the app calls as part
 // of drawing a frame: nothing here runs while the picture stands still. A name
 // whose spot is behind a hill or a building is left out: the app says which
@@ -39,7 +40,9 @@ export function connectLabels(container, state) {
       const node = document.createElement('span');
       node.className = 'map-label';
       node.textContent = label.text;
-      node.style.color = label.colour;
+      // The stylesheet picks one of the two (style.css).
+      node.style.setProperty('--ink', label.colour);
+      node.style.setProperty('--night-ink', label.nightColour ?? label.colour);
       node.style.visibility = 'hidden';
       const entry = { node, width: 0, height: 0, x: NaN, y: NaN, shown: false };
       elements.set(label.key, entry);

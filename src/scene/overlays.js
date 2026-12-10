@@ -11,12 +11,14 @@
 // of the ground further off, where a pixel is more metres.
 //
 // Neither takes part in the light: they are drawn in their own colours, cast no
-// shadow and are not darkened by one.
+// shadow and are not darkened by one. So the night does not darken them either,
+// and it is done here: dots are dimmed, and outlines in dark colours are made
+// lighter, since a dark line on a dark map cannot be seen (setNight).
 import { BufferAttribute, BufferGeometry, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Points, PointsMaterial, SRGBColorSpace } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { LINE_WIDTH, OVERLAYS, drawnAt, pointRadius, pointRim } from '../data/overlays.js';
+import { LINE_WIDTH, NIGHT_LINE, OVERLAYS, drawnAt, nightColour, pointRadius, pointRim } from '../data/overlays.js';
 import { metresPerPixel } from '../geo/view.js';
 import { HIGHLIGHT_COLOUR } from '../modes.js';
 
@@ -26,6 +28,10 @@ const MARK = 6; // pixels the ring around a chosen spot stands out from a dot
 const RING = 0.62; // where the ring starts, as a share of its outer radius
 
 const CLEAR = 0.3; // metres everything is kept off the ground at the least
+
+// By night a dot is drawn with this share of its light, so that it does not
+// glare on the dark map: its white rim comes out a light grey, 178 of 255.
+const NIGHT_DOTS = 0.45;
 
 // three's wide line is a rectangle with a square at each end for a round cap:
 // six triangles. An outline is drawn without the caps, as the two triangles of
@@ -120,6 +126,7 @@ function lineObject(overlay) {
  *                   the ring away with null
  *   setView(view)   follow the camera: { zoom, distance, height }, with the
  *                   viewport's height in pixels
+ *   setNight(on)    draw for the dark map of the night, or for the day's
  *   count()         how many pieces of outline and how many dots are drawn
  */
 export function createOverlayScene({ scene }) {
@@ -128,6 +135,13 @@ export function createOverlayScene({ scene }) {
 
   const drawn = new Map(); // id -> { overlay, object, on }
   let view = null;
+  let night = false;
+
+  // The colours for the time of day: a dot's are multiplied, an outline's is set.
+  function dress(object, item) {
+    if (object.isPoints) object.material.color.setScalar(night ? NIGHT_DOTS : 1);
+    else object.material.color.set(night ? nightColour(item.colour, NIGHT_LINE) : item.colour);
+  }
 
   // The ring around what was clicked: seen through whatever stands in front of it.
   const ring = new Points(new BufferGeometry(), spriteMaterial(discTexture(HIGHLIGHT_COLOUR, { from: RING, to: 0.88, hole: RING - 0.08 })));
@@ -161,6 +175,7 @@ export function createOverlayScene({ scene }) {
       if (!entry) {
         entry = { overlay, object: kind === 'point' ? pointObject(overlay) : lineObject(overlay), on: true };
         entry.object.renderOrder = 1 + rank(overlay.item);
+        dress(entry.object, overlay.item);
         drawn.set(id, entry);
         group.add(entry.object);
       }
@@ -199,6 +214,12 @@ export function createOverlayScene({ scene }) {
       view = next;
       for (const entry of drawn.values()) fit(entry);
       fitRing();
+    },
+
+    setNight(on) {
+      night = on;
+      for (const { overlay, object } of drawn.values()) dress(object, overlay.item);
+      dress(ring, null);
     },
 
     count() {

@@ -94,9 +94,10 @@ of the image's edge.
 **Light.** The sky is a dome coloured by a few numbers (`src/geo/light.js`): haze at the
 horizon, blue overhead, a glow towards the sun, which stands 42 degrees up in the south-west.
 The sun's colour and strength are worked out from the sky's, so that a level matte surface in
-the sun shows its own colour: a flat roof is within 17 of 255 of its swatch in the legend in any
-one channel, a little darker and stronger, which is the tone mapping's doing. Out of the sun a
-surface gets under half the light, and bluer.
+the sun shows its own colour: a flat roof is a little darker and stronger than its swatch in the
+legend, which is the tone mapping's doing. A light colour loses up to 11 of 255 in a channel; a
+dark one up to 31, most in its weakest channel. Out of the sun a surface gets under half the
+light, and bluer.
 
 The sun casts shadows from one map of 4096 texels, fitted around the point looked at: wider the
 further away and the lower the camera looks, in fixed sizes on a grid fixed to the ground, so
@@ -118,8 +119,11 @@ night preset of `src/geo/light.js`, and "?night=1" in the URL, before the hash, 
 sky is a dark dome that lightens a little towards the horizon, with no moon and no stars in it. A
 level surface gets about a fifth of the day's light, slightly cooler, from the sky, from a weak
 light opposite and from moonlight that has a direction and casts no shadows, so roof shapes and
-walls still read. A colour of a colour mode keeps its hue (within 12 degrees, 4 for most) and is
-drawn at about 0.4 of its legend swatch's brightness; the legend itself is left as it is. Mirrors
+walls still read. The tone mapping takes most from dark colours, and in that light the darkest of
+a legend came out near black: roofing felt at 13 of 255, the oldest buildings at 9. So while a
+colour mode is on, the buildings alone get 2.2 times the light. A colour then keeps its hue
+(within 11 degrees, 4 for most) and is drawn at about 0.6 of its swatch's brightness, roofing felt
+at 34 and the oldest buildings at 14. The legend keeps the day's colours, and says so. Mirrors
 show the night sky, which is kept dimmer in them than a white wall in the open, so metal and glass
 neither glow nor turn black. The ground's picture is the day's, multiplied by a dark tint, with its
 darker colours darkened further, which brings every colour of it within 12 of 255 of the night
@@ -137,6 +141,10 @@ lamp at that height; the colour and the brightness are one choice for all lamps.
 wall or a tree, and nothing is lit that is not a lamp in the register: no windows, no traffic.
 There are no lamps outside Copenhagen Municipality, so Frederiksberg is dark. 92% of the lamps
 stand within 5 m of a road, path or square of the ground's picture, and 99% within 10 m.
+
+The overlays are not lit by anything, so the night is given to them by hand: a dot is drawn at
+0.7 of its brightness, its white rim a light grey; an outline in a dark colour is mixed with
+white until it can be seen on the dark map; and a name is in light letters with a dark halo.
 
 **Trees.** All 74,604 trees of the municipal register are drawn, from one table
 (`public/data/trees/`, 9.3 MB, about 5 MB compressed). The 62,084 that the lidar shows each have

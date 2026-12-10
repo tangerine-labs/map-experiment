@@ -2,6 +2,8 @@ import { describe, expect, test, vi } from 'vitest';
 import { createFrame, lonLatToUtm } from '../geo/projection.js';
 import {
   GROUPS,
+  NIGHT_LINE,
+  NIGHT_NAME,
   OVERLAYS,
   areasAt,
   bendsOf,
@@ -11,6 +13,7 @@ import {
   featureSection,
   inPolygon,
   nearestPoint,
+  nightColour,
   overlayById,
   overlaySources,
   pointRadius,
@@ -401,5 +404,39 @@ describe('createOverlayLoader', () => {
     await expect(loader.load('lights')).rejects.toThrow(/404/);
     await expect(loader.load('lights')).rejects.toThrow(/404/);
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('nightColour', () => {
+  const brightness = (colour) => {
+    const [red, green, blue] = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+
+  test('leaves a colour that is light enough as it is', () => {
+    expect(nightColour('#f4b400', NIGHT_LINE)).toBe('#f4b400');
+    expect(nightColour('#ffffff', NIGHT_NAME)).toBe('#ffffff');
+  });
+
+  test('mixes a dark one with white until it is as light as asked', () => {
+    const districts = nightColour('#1d3557', NIGHT_LINE);
+    expect(brightness('#1d3557')).toBeLessThan(60);
+    expect(brightness(districts)).toBeGreaterThan(NIGHT_LINE - 1);
+    expect(brightness(districts)).toBeLessThan(NIGHT_LINE + 1);
+    // Still the bluest of its three, in the same order.
+    const [red, green, blue] = [1, 3, 5].map((at) => parseInt(districts.slice(at, at + 2), 16));
+    expect(blue).toBeGreaterThan(green);
+    expect(green).toBeGreaterThan(red);
+  });
+
+  test('black comes out a grey', () => {
+    expect(nightColour('#000000', 128)).toBe('#808080');
+  });
+
+  test('every outline can be seen on the night map, and every name read on its dark halo', () => {
+    for (const item of OVERLAYS.filter(({ kind }) => kind === 'area')) {
+      expect(brightness(nightColour(item.colour, NIGHT_LINE))).toBeGreaterThan(NIGHT_LINE - 1);
+      expect(brightness(nightColour(item.colour, NIGHT_NAME))).toBeGreaterThan(NIGHT_NAME - 1);
+    }
   });
 });

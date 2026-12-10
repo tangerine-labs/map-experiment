@@ -1,6 +1,7 @@
-// The switch between day and night. Keeps `state.night`, and keeps it in the
-// URL as "?night=1", in the query so that the hash stays what the legacy viewer
-// reads: a link with it opens at night.
+// The switch between day and night. Keeps `state.night`, keeps it in the page
+// as the class "night" on the root element, for the stylesheet, and keeps it in the
+// URL as "?night=1", in the query so that the hash stays the view and nothing
+// else, as old links have it: a link with it opens at night.
 
 const PARAMETER = 'night';
 
@@ -34,6 +35,7 @@ export function connectNight(element, state) {
     if (on === shown) return;
     shown = on;
     box.checked = on;
+    document.documentElement.classList.toggle('night', on);
     const search = searchWithNight(location.search, on);
     if (search !== location.search) history.replaceState(history.state, '', `${location.pathname}${search}${location.hash}`);
   };

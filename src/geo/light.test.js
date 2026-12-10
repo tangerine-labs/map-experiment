@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { HORIZON, PRESETS, lighting, shadowBox, shadowReach, skyColour, skyLight, sunDirection } from './light.js';
+import { MODE_LIST, legend, rgb } from '../modes.js';
+import { HORIZON, PRESETS, lighting, shadowBox, shadowReach, skyColour, skyLight, shownColour, sunDirection, toneMapped } from './light.js';
 
 describe('the sky', () => {
   const sun = sunDirection(42, 215);
@@ -198,6 +199,71 @@ describe('the presets', () => {
   test('the ground and the trees are darkened at night, never lightened', () => {
     for (const key of ['ground', 'trees']) night[key].forEach((value) => expect(value).toBeLessThan(1));
     expect(night.groundContrast).toBeGreaterThan(0);
+  });
+});
+
+describe('shownColour', () => {
+  const { day, night } = PRESETS;
+  const brightness = ([red, green, blue]) => 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  // Every colour of every legend.
+  const colours = MODE_LIST.flatMap(({ id }) => {
+    const spec = legend(id);
+    return spec ? [...(spec.ramp?.colours ?? []), ...spec.sections.flatMap(({ rows }) => rows.map(([, colour]) => colour))] : [];
+  });
+
+  test('by day a colour is shown nearly as it is, colour mode or not: a little darker and stronger', () => {
+    expect(day.coloured).toBe(1);
+    for (const coloured of [false, true]) {
+      for (const colour of colours) {
+        const shown = shownColour(rgb(colour), day, coloured);
+        const light = Math.min(...rgb(colour)) >= 128;
+        shown.forEach((value, k) => {
+          expect(value).toBeLessThanOrEqual(rgb(colour)[k]);
+          // A light colour loses up to 11 of 255 in a channel; a dark one up to 31, most in its weakest.
+          expect(value).toBeGreaterThan(rgb(colour)[k] - (light ? 11 : 31.5));
+        });
+      }
+    }
+  });
+
+  test('the tone mapping takes the weakest channel off a dark colour, and 0.04 off a bright one', () => {
+    toneMapped([0.01, 0.001, 0.04]).forEach((value, k) => expect(value).toBeCloseTo([0.009, 0, 0.039][k], 4));
+    toneMapped([0.5, 0.3, 0.2]).forEach((value, k) => expect(value).toBeCloseTo([0.46, 0.26, 0.16][k], 9));
+    // No step where the one rule gives way to the other.
+    expect(toneMapped([0.0799, 0.2, 0.2])[0]).toBeCloseTo(toneMapped([0.0801, 0.2, 0.2])[0], 3);
+  });
+
+  test('by night it is darker, and a little cooler', () => {
+    const [red, green, blue] = shownColour([200, 200, 200], night);
+    expect(red).toBeLessThan(120);
+    expect(red).toBeGreaterThan(60);
+    expect(blue).toBeGreaterThan(red);
+    expect(green).toBeGreaterThan(red);
+  });
+
+  test('a grey wall by night is what was measured on screen', () => {
+    // #c4c4c4 on a flat roof, read back from the canvas: 78, 81, 89 plain, and 113, 116, 125 with 1.8 times the light.
+    shownColour([196, 196, 196], night).forEach((value, k) => expect(Math.abs(value - [78, 81, 89][k])).toBeLessThan(1.5));
+    shownColour([196, 196, 196], { ...night, coloured: 1.8 }, true).forEach((value, k) => expect(Math.abs(value - [113, 116, 125][k])).toBeLessThan(1.5));
+  });
+
+  test('while a colour mode is on, the night lights the buildings more, and still well below the day', () => {
+    expect(night.coloured).toBeGreaterThan(1);
+    for (const colour of colours) {
+      const plain = brightness(shownColour(rgb(colour), night));
+      const lit = brightness(shownColour(rgb(colour), night, true));
+      expect(lit).toBeGreaterThan(plain * 1.25);
+      expect(lit).toBeLessThan(brightness(rgb(colour)) * 0.75);
+    }
+  });
+
+  test('so that the darkest colour of any legend is told from black', () => {
+    const darkest = (coloured) => Math.min(...colours.map((colour) => brightness(shownColour(rgb(colour), night, coloured))));
+    expect(darkest(false)).toBeLessThan(10);
+    expect(darkest(true)).toBeGreaterThan(13);
+    // A dark grey is what the tone mapping takes most from: roofing felt, in the material mode.
+    expect(brightness(shownColour(rgb('#5a5a5c'), night))).toBeLessThan(14);
+    expect(brightness(shownColour(rgb('#5a5a5c'), night, true))).toBeGreaterThan(30);
   });
 });
 

@@ -114,6 +114,10 @@ export function shadowBox({ sun, target, reach, mapSize, low, high }) {
 //   groundContrast  how much further the darker colours of the picture are
 //               darkened, from 0 (not at all): see scene/terrain.js
 //   trees       what the colours of leaves and bark are multiplied by
+//   coloured    what the buildings' colours are multiplied by while a colour
+//               mode is on: more than 1 lights them above the rest of the
+//               scene, so that the mode's darkest colours can still be told
+//               from black and from each other
 //   dither      whether the sky is drawn with a fixed grain, which a gradient
 //               between two dark colours needs so as not to show as bands
 export const PRESETS = {
@@ -134,6 +138,7 @@ export const PRESETS = {
     ground: [1, 1, 1],
     groundContrast: 0,
     trees: [1, 1, 1],
+    coloured: 1,
     dither: false,
   },
   // A clear night with the moon high in the south-east. Everything is a
@@ -154,6 +159,7 @@ export const PRESETS = {
     ground: [0.145, 0.155, 0.18],
     groundContrast: 1.6,
     trees: [0.32, 0.3, 0.38],
+    coloured: 2.2,
     dither: true,
   },
 };
@@ -195,6 +201,34 @@ export function skyLight(sun, steps = 48, preset = PRESETS.day) {
     }
   }
   return total.map((value) => value / weight);
+}
+
+// A colour channel of the screen, 0 to 255, as linear light from 0 to 1, and back.
+const toLinear = (value) => (value <= 10.31475 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+const toScreen = (light) => 255 * (light <= 0.0031308 ? 12.92 * light : 1.055 * light ** (1 / 2.4) - 0.055);
+
+/**
+ * What the renderer's tone mapping (three's neutral one) does to a colour in
+ * linear light, below the brightness where it starts to ease towards white
+ * (0.76): it takes a little off every channel, as much as the weakest channel
+ * has or 0.04 at the most. A bright colour hardly changes. A dark one loses
+ * its weakest channel altogether, and so comes out darker and stronger.
+ */
+export function toneMapped(light) {
+  const least = Math.min(...light);
+  const off = least < 0.08 ? least - 6.25 * least * least : 0.04;
+  return light.map((value) => value - off);
+}
+
+/**
+ * The colour on screen of a level, matte surface in the open that is painted
+ * `colour` ([red, green, blue], 0 to 255), in the light of a preset and under
+ * the sky alone or the full sun: what a legend's swatch comes out as on a flat
+ * roof. With `coloured` it is a building while a colour mode is on.
+ */
+export function shownColour(colour, preset, coloured = false) {
+  const boost = coloured ? preset.coloured : 1;
+  return toneMapped(colour.map((value, k) => toLinear(value) * preset.lit[k] * boost)).map((light) => toScreen(Math.min(light, 1)));
 }
 
 /**

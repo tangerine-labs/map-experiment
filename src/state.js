@@ -17,7 +17,7 @@
 // Added by overlays.js:
 //   overlays       ids of the overlays that are switched on
 //   overlayErrors  { id: message } for those that could not be loaded
-//   labels         names on the map: [{ key, text, colour, position: [x, y, z] }]
+//   labels         names on the map: [{ key, text, colour, nightColour, position: [x, y, z] }]
 
 export function createStore(initial) {
   let state = initial;

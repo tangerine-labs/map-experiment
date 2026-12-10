@@ -86,6 +86,26 @@ export const pointRim = ramp([[13, 0.5], [16, 1.5]]);
 
 export const LINE_WIDTH = 1.8; // pixels, for the outlines
 
+// By night the map under the overlays is dark, and an outline or a name in a
+// dark colour would be lost on it. These are how light a colour is made then,
+// as the brightness of a grey from 0 to 255.
+export const NIGHT_LINE = 110;
+export const NIGHT_NAME = 185;
+
+const brightness = ([red, green, blue]) => 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+
+/**
+ * A colour (#rrggbb) for the night: itself if it is at least as bright as
+ * `least`, and otherwise mixed with white until it is. Its hue stays.
+ */
+export function nightColour(colour, least) {
+  const rgb = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+  const now = brightness(rgb);
+  if (now >= least) return colour;
+  const white = (least - now) / (255 - now);
+  return `#${rgb.map((value) => Math.round(value + (255 - value) * white).toString(16).padStart(2, '0')).join('')}`;
+}
+
 /**
  * The credits for the overlays in `ids`, one per licence, in the shape
  * ui/attribution.js shows.

@@ -233,6 +233,13 @@ body {
   color: #57606a;
 }
 
+.legend-note {
+  margin-top: 6px;
+  font-size: 11px;
+  font-style: italic;
+  color: #57606a;
+}
+
 .ramp {
   height: 10px;
   border-radius: 3px;
@@ -354,11 +361,19 @@ body {
   font-size: 12px;
   line-height: 1.2;
   text-align: center;
-  /* A white halo around the letters. */
+  color: var(--ink);
+  /* A halo around the letters: white by day. */
+  --halo: #fff;
   text-shadow:
-    1.5px 0 0 #fff, -1.5px 0 0 #fff, 0 1.5px 0 #fff, 0 -1.5px 0 #fff,
-    1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff,
-    0 0 2px #fff;
+    1.5px 0 0 var(--halo), -1.5px 0 0 var(--halo), 0 1.5px 0 var(--halo), 0 -1.5px 0 var(--halo),
+    1px 1px 0 var(--halo), -1px 1px 0 var(--halo), 1px -1px 0 var(--halo), -1px -1px 0 var(--halo),
+    0 0 2px var(--halo);
+}
+
+/* By night the map is dark: light letters with a dark halo (ui/night.js sets the class). */
+.night .map-label {
+  color: var(--night-ink);
+  --halo: #0b1118;
 }
 
 /* The details of what was clicked. */
