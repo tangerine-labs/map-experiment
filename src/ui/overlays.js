@@ -7,9 +7,10 @@ import { distanceToZoom } from '../geo/view.js';
 import { element } from './dom.js';
 
 // What is part of the scene rather than an overlay, by the group it is listed
-// in: a flag in the state each. The municipal trees stand where the overlay of
-// them used to be listed.
-const SCENE = { inventory: [{ flag: 'trees', label: 'Municipal trees' }] };
+// in: a flag in the state each, with a line that says what is drawn. The
+// municipal trees stand where the overlay of them used to be listed; that one
+// coloured them street, park or private, which is now in a tree's details.
+const SCENE = { inventory: [{ flag: 'trees', label: 'Municipal trees', about: 'Greens by genus, not measured. Click a tree for its kind.' }] };
 
 /** Fill `panel` with the switches. */
 export function connectOverlayPanel(panel, state) {
@@ -31,8 +32,9 @@ export function connectOverlayPanel(panel, state) {
     const details = element('details', 'group');
     details.open = Boolean(group.open);
     details.append(element('summary', '', group.title));
-    for (const { flag, label } of SCENE[group.id] ?? []) {
+    for (const { flag, label, about } of SCENE[group.id] ?? []) {
       const { row, input } = switchRow(label, (on) => state.set({ [flag]: on }));
+      row.append(element('span', 'about', about));
       details.append(row);
       flags.push({ flag, input });
     }

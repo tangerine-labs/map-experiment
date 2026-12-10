@@ -335,8 +335,11 @@ await page.selectOption('#mode', 'plain');
 await page.evaluate(() => document.querySelectorAll('details.group').forEach((group) => (group.open = true)));
 const switches = await page.evaluate(() => [...document.querySelectorAll('#overlays .overlay label')].map((label) => label.textContent));
 check(switches.length === EVERY.length + 1 && switches[5] === 'Municipal trees', `the panel has a switch for the trees and for each of ${EVERY.length} overlays`);
+const aboutTrees = await page.evaluate(() => document.querySelectorAll('#overlays .overlay')[5].querySelector('.about')?.textContent ?? '');
+check(/genus/.test(aboutTrees) && /kind/.test(aboutTrees), `and says what the trees' colours mean (${aboutTrees})`);
 const creditsBare = await page.evaluate(() => document.getElementById('credits').innerText);
 check(/Højdemodel/.test(creditsBare) && /OpenStreetMap/.test(creditsBare) && /BBR/.test(creditsBare) && !/Districts/.test(creditsBare), 'the credits name the base data');
+check(creditsBare.match(/Højdemodel/g).length === 1 && /Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata/.test(creditsBare) && !/Klimadatastyrelsen/.test(creditsBare), 'and the height model once, with one owner');
 for (const [i, id] of EVERY.entries()) {
   const box = page.locator('#overlays .overlay input').nth(i < AREAS.length ? i : i + 1);
   const count = () => page.evaluate(() => window.app.overlays.stats());

@@ -344,6 +344,14 @@ body {
   display: none;
 }
 
+/* What a switch's colours mean, under it. */
+.about {
+  display: block;
+  margin-left: 19px;
+  font-size: 11px;
+  color: #57606a;
+}
+
 /* Names on the map. Each is moved by its transform alone, so a frame costs no layout. */
 #labels {
   position: absolute;
