@@ -170,8 +170,10 @@ on the screen.
 
 **What is under the pointer** is asked once (`src/select.js`). The scene draws the one pixel
 under it with each building and tree in a colour of its own, and reads back which it is and how
-far away. Dots and areas are then looked for at that place on the ground, and none that lies
-behind what was hit counts. A dot comes first, then the building or tree, then the areas, the
+far away. As the pointer moves, that is done before the frame is drawn and never after it in the
+same turn: reading a pixel back waits for the graphics card to finish what it was handed, which
+after a frame took 11 ms and before it takes 2.5. Dots and areas are then looked for at that
+place on the ground, and none that lies behind what was hit counts. A dot comes first, then the building or tree, then the areas, the
 one switched on last first; all of them are shown in the one details panel.
 
 ## Data

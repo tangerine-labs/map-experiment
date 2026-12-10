@@ -147,7 +147,7 @@ async function start() {
   });
   beforeDraw(update);
 
-  const picking = createPicking({ canvas: renderer.domElement, renderer, pickScene, camera, buildings: city, state });
+  const picking = createPicking({ canvas: renderer.domElement, renderer, pickScene, camera, buildings: city, state, beforeDraw });
   const projector = createProjector({ camera, state });
 
   // Follow the view: haze at the right distance, detailed ground around the

@@ -12,6 +12,11 @@
 // To find out how far away what a pixel shows is, it is drawn with every shape
 // in the colour of its depth (three's own depth material): into the single
 // pixel, or, for many places at once, the whole view into a small picture.
+//
+// Reading a pixel back waits until the graphics card has drawn everything it
+// was handed before. A frame of the scene is 10 ms of that, so the pointer is
+// looked under before the frame is drawn, never after it in the same turn:
+// then the wait is for the one pixel alone.
 import { Color, DoubleSide, MeshDepthMaterial, RGBADepthPacking, WebGLRenderTarget } from 'three';
 import { unpackDepth } from '../geo/screen.js';
 import { TREE_MARK } from './trees.js';
@@ -20,7 +25,7 @@ const same = (a, b) => a === b || (a && b && a.kind === b.kind && a.id === b.id)
 
 /**
  * Keeps `state.hover` ({ kind, id } or null). `buildings` is the building
- * scene. Returns
+ * scene, and `beforeDraw` the renderer's. Returns
  *
  *   at(x, y)       what a point of the canvas (CSS pixels) shows: { kind: 'tree',
  *                  id } with the tree's number, what the building scene's
@@ -31,7 +36,7 @@ const same = (a, b) => a === b || (a && b && a.kind === b.kind && a.id === b.id)
  *                  times smaller than the canvas: a function (x, y) -> metres
  *   lastTime()     the milliseconds the last at() took
  */
-export function createPicking({ canvas, renderer, pickScene, camera, buildings, state }) {
+export function createPicking({ canvas, renderer, pickScene, camera, buildings, state, beforeDraw }) {
   const target = new WebGLRenderTarget(1, 1);
   const pixel = new Uint8Array(4);
   // Both sides, as the buildings are drawn: a few of the city model's walls are wound inwards.
@@ -109,21 +114,29 @@ export function createPicking({ canvas, renderer, pickScene, camera, buildings, 
   };
 
   // At most one pick per frame the browser shows, however often the pointer reports.
-  let waiting = null;
+  let waiting = null; // where the pointer was last reported, until it has been looked under
   let scheduled = 0;
+  const look = () => {
+    cancelAnimationFrame(scheduled);
+    scheduled = 0;
+    if (!waiting) return;
+    const [x, y] = waiting;
+    waiting = null;
+    setHover(at(x, y));
+  };
   canvas.addEventListener('pointermove', (event) => {
     if (event.pointerType === 'touch' || event.buttons) return;
     waiting = position(event);
-    scheduled ||= requestAnimationFrame(() => {
-      scheduled = 0;
-      setHover(at(...waiting));
-    });
+    scheduled ||= requestAnimationFrame(look);
   });
   canvas.addEventListener('pointerleave', () => {
     cancelAnimationFrame(scheduled);
     scheduled = 0;
+    waiting = null;
     setHover(null);
   });
+  // A frame that is about to be drawn would make a pick after it wait for it.
+  beforeDraw(look);
 
   return { at, depthAt, depths, lastTime: () => took };
 }
