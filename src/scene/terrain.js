@@ -8,7 +8,7 @@
 // whole area on the coarse patches, and on each detailed tile its own picture at
 // a metre a pixel. A picture is placed by the ground it covers, so a tile whose
 // samples start 2 m in from the kilometre line starts 2 pixels into its picture.
-import { BufferAttribute, BufferGeometry, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { imageUv } from '../geo/grid.js';
 
@@ -151,6 +151,23 @@ function textureOf(image, anisotropy) {
 // The ground is matte everywhere: nothing of the sky shows in it.
 const groundMaterial = (map) => new MeshStandardMaterial({ color: map ? '#ffffff' : LAND_COLOUR, map, roughness: 1, metalness: 0 });
 
+// Dress a ground material for the time of day: its picture multiplied by `tint`,
+// and with `contrast` above 0, its darker colours darkened further. That is done
+// with the picture itself as the material's occlusion map: the light of the sky
+// on a pixel is multiplied by the pixel's own red, which is high for roads and
+// bare land and low for water, woods and grass. So at night water is the darkest
+// thing on the ground and roads the lightest, from the one picture. By day there
+// is no such map, and the ground is drawn exactly as it was.
+function dress(material, tint, contrast) {
+  material.color.set(material.map ? '#ffffff' : LAND_COLOUR).multiply(tint);
+  const shade = contrast > 0 ? material.map : null;
+  if (material.aoMap !== shade) {
+    material.aoMap = shade;
+    material.needsUpdate = true;
+  }
+  material.aoMapIntensity = contrast;
+}
+
 /**
  * Adds the ground to `scene`, drawn from the coarse grid. `tiling` and `images`
  * are from geo/grid.js, and `anisotropy` is how far the graphics card may smooth
@@ -160,6 +177,9 @@ const groundMaterial = (map) => new MeshStandardMaterial({ color: map ? '#ffffff
  *   show(kx, ky, grid, image)  draw a square from its tile's grid, with its picture
  *   hide(kx, ky)               go back to the coarse patch
  *   setOverview(pictures)      the picture of the whole area, { image, small }
+ *   setTint(colour, contrast)  multiply the picture by `colour` ([red, green, blue]) and
+ *                              darken its darker colours further (see dress above)
+ *   onChange(listener)         call `listener(kx, ky)` when a square changes its shape
  *   count()                    how many pictures are drawn, for measuring
  */
 export function createTerrainScene({ scene, pickScene, frame, tiling, images, coarse, anisotropy = 1 }) {
@@ -167,6 +187,9 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
   const whole = images.overview.bounds;
   const material = groundMaterial(null);
   const beyond = groundMaterial(null);
+  const tint = new Color(1, 1, 1);
+  let contrast = 0;
+  const listeners = [];
   const group = new Group();
   scene.add(group);
 
@@ -233,6 +256,7 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
     }
     square.detail = null;
     drawCoarse();
+    for (const listener of listeners) listener(kx, ky);
   }
 
   return {
@@ -243,12 +267,14 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
       const bounds = image ? images.bounds(kx * size, ky * size) : whole;
       const shared = square.plain ? beyond : material;
       square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns, bounds), image ? groundMaterial(textureOf(image, anisotropy)) : shared);
+      if (image) dress(square.detail.material, tint, contrast);
       square.detail.receiveShadow = true;
       square.detail.userData.twin = new Mesh(square.detail.geometry, nothing);
       if (image) pictures++;
       group.add(square.detail);
       pickScene.add(square.detail.userData.twin);
       drawCoarse();
+      for (const listener of listeners) listener(kx, ky);
     },
     hide,
 
@@ -261,10 +287,19 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
       beyond.map.generateMipmaps = false;
       beyond.map.minFilter = LinearFilter;
       for (const each of [material, beyond]) {
-        each.color.set('#ffffff');
+        dress(each, tint, contrast);
         each.needsUpdate = true;
       }
     },
+
+    setTint(colour, next = 0) {
+      tint.setRGB(...colour);
+      contrast = next;
+      const own = [...squares.values()].map(({ detail }) => detail?.material).filter(Boolean);
+      for (const each of new Set([material, beyond, ...own])) dress(each, tint, contrast);
+    },
+
+    onChange: (listener) => listeners.push(listener),
 
     count: () => ({ pictures, overview: material.map !== null }),
   };

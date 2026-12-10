@@ -9,9 +9,10 @@
 //   - every overlay can be switched on and off, the names of areas are shown,
 //     and the credits follow what is on;
 //   - the trees can be switched off and buildings recoloured;
+//   - night falls and lifts again, with the street lamps lit;
 //   - the details stay inside a phone's screen;
-//   - nothing is drawn while nothing changes, the console stays clean and no
-//     request goes to another server.
+//   - nothing is drawn while nothing changes, by day or by night, the console
+//     stays clean and no request goes to another server.
 //
 // Playwright is not a dependency of the project; npx fetches it for the run, and
 // it drives the Chrome that is installed on the machine:
@@ -61,10 +62,12 @@ const check = (ok, text) => {
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
 const errors = [];
 const elsewhere = [];
+const lampRequests = [];
 const watch = (page) => {
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('request', (request) => !request.url().startsWith(base) && !request.url().startsWith('data:') && !request.url().startsWith('blob:') && elsewhere.push(request.url()));
+  page.on('request', (request) => request.url().endsWith('lights.geojson') && lampRequests.push(request.url()));
 };
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 watch(page);
@@ -81,7 +84,7 @@ const settledOn = (target) =>
       const ground = app.ground.count().overview && !app.terrain.count().loading;
       const { overlays, overlayErrors } = app.state.get();
       const overlaid = overlays.every((id) => app.overlays.get(id) || overlayErrors[id]);
-      return trees && ground && overlaid && !coarse.loading && !detail.loading && drawn.coarse === coarse.loaded && drawn.detail === detail.loaded;
+      return trees && ground && overlaid && app.night.ready() && !coarse.loading && !detail.loading && drawn.coarse === coarse.loaded && drawn.detail === detail.loaded;
     },
     null,
     { timeout: 120000 },
@@ -443,6 +446,83 @@ if (tap) {
 } else {
   check(false, 'a building is found on the phone\'s screen');
 }
+
+// --- Night ---------------------------------------------------------------------
+
+// The light changes, the lamps are fetched and their pools drawn, and then
+// nothing moves. The colour modes go on working, and day comes back.
+lampRequests.length = 0;
+await open(VIEWS['inner-city']);
+await page.mouse.move(120, 60); // over the panel, so that nothing is hovered
+await page.evaluate(() => window.app.invalidate()); // a frame that does not draw the shadow map again
+await frame();
+const brightness = () =>
+  page.evaluate(() => {
+    const { width, height } = window.app.state.get().viewport;
+    // Draw and read in one go: the canvas does not keep what it has shown.
+    window.app.renderer.render(window.app.scene, window.app.camera);
+    const gl = window.app.renderer.getContext();
+    const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4 * 97) sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+    return { mean: sum / (3 * Math.ceil(pixels.length / (4 * 97))), width, height };
+  });
+const dayLight = await brightness();
+const dayDrawn = await page.evaluate(() => window.app.drawn());
+check(lampRequests.length === 0, 'the street lamps are not fetched by day');
+check(await page.evaluate(() => window.app.sky.preset() === 'day' && !window.app.state.get().night), 'the viewer opens by day');
+
+await page.check('#night input');
+await settled();
+await frame();
+const night = await page.evaluate(() => ({ state: window.app.state.get().night, preset: window.app.sky.preset(), stats: window.app.night.stats(), sky: window.app.sky.stats(), url: location.search + location.hash, drawn: window.app.drawn() }));
+check(night.state === true && night.preset === 'night', 'the switch makes it night');
+check(/[?&]night=1/.test(night.url) && night.url.includes('#15.5/'), `and the URL keeps it beside the view (${night.url})`);
+check(lampRequests.length === 1, 'the street lamps are fetched once');
+check(night.stats.lamps?.lamps > 20000 && night.stats.lamps.pools > 100 && night.stats.lamps.pools < night.stats.lamps.lamps, `pools of light are drawn under the lamps in view (${night.stats.lamps?.pools} of ${night.stats.lamps?.lamps})`);
+check(night.drawn.calls === dayDrawn.calls + 1 && night.drawn.triangles === dayDrawn.triangles + 2 * night.stats.lamps.pools, `in one draw call more than by day (${night.drawn.calls}), two triangles a pool`);
+check(night.sky.strength === 0 && !night.drawn.shadows, 'no shadows are drawn at night');
+check(night.stats.lastChange < 100, `the change took ${night.stats.lastChange.toFixed(0)} ms (budget 100 ms)`);
+const nightLight = await brightness();
+check(nightLight.mean < dayLight.mean / 2 && nightLight.mean > 8, `the picture is darker, and not black (mean ${dayLight.mean.toFixed(0)} of 255 by day, ${nightLight.mean.toFixed(0)} by night)`);
+await shot('night');
+
+const nightFrames = await page.evaluate(() => window.app.frames());
+await page.waitForTimeout(1000);
+check((await page.evaluate(() => window.app.frames())) === nightFrames, 'no frame is drawn at night while nothing changes');
+
+for (const mode of modes) {
+  await page.selectOption('#mode', mode);
+  await frame();
+  const legendShown = await page.evaluate(() => !document.getElementById('legend').hidden);
+  check(legendShown === (mode !== 'plain'), `${mode} at night: ${mode === 'plain' ? 'no legend' : 'legend shown'}`);
+  await shot(`night-mode-${mode}`);
+}
+const coloured = await brightness();
+await page.selectOption('#mode', 'height');
+await frame();
+check((await brightness()).mean !== coloured.mean, 'and buildings are recoloured at night');
+await page.selectOption('#mode', 'plain');
+await frame();
+
+// A link with the night in it opens at night, at the same view.
+await page.reload();
+await settled();
+await frame();
+check(await page.evaluate(() => window.app.sky.preset() === 'night' && document.querySelector('#night input').checked && window.app.night.stats().lamps.pools > 100), 'a link with ?night=1 opens at night, lamps lit');
+
+await page.uncheck('#night input');
+await settled();
+await frame();
+const back = await page.evaluate(() => ({ preset: window.app.sky.preset(), url: location.search + location.hash, strength: window.app.sky.stats().strength }));
+check(back.preset === 'day' && !/night/.test(back.url) && back.url.startsWith('#15.5/') && back.strength > 0, `switching back makes it day, shadows and all (${back.url})`);
+await page.evaluate(() => window.app.invalidate());
+await frame();
+const dayAgain = await page.evaluate(() => window.app.drawn());
+check(dayAgain.calls === dayDrawn.calls && dayAgain.triangles === dayDrawn.triangles, 'and draws what the day drew before');
+const again = await brightness();
+check(Math.abs(again.mean - dayLight.mean) < 0.01, `and the picture is the day's again (mean ${again.mean.toFixed(2)} against ${dayLight.mean.toFixed(2)})`);
 
 check(errors.length === 0, `no errors in the console${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
 check(elsewhere.length === 0, `no requests to other servers${elsewhere.length ? `: ${elsewhere.slice(0, 3).join(' ')}` : ''}`);

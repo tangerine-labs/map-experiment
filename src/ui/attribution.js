@@ -20,6 +20,9 @@ export const SOURCES = [
   { text: 'Road noise from Københavns Kommune', licence: 'CC0 1.0' },
 ];
 
+/** What the night adds: the lamps whose light is drawn. */
+export const NIGHT_SOURCE = { text: 'Street lamps from Københavns Kommune', licence: 'CC0 1.0' };
+
 /** Fill `element` with the credits for `sources`. */
 export function showAttribution(element, sources = SOURCES) {
   element.replaceChildren(

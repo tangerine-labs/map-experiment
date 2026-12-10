@@ -29,9 +29,15 @@ no labels, no shading, no buildings (those are 3D). Tunnels are left out.
 The sea is not in OpenStreetMap as an area. It is what lies to the right of the
 coastline ways, which are drawn with land on their left; see land_polygons().
 
-Run with:  uv run scripts/build_ground.py
+The viewer has one set of images, the day's, and darkens it at night itself
+(src/scene/terrain.js). NIGHT_PALETTE is what the ground should look like then:
+with --night the same drawing is made in those colours, into data/derived/ground-night
+and without touching the manifest, to compare the viewer's night against.
+
+Run with:  uv run scripts/build_ground.py [--night]
 """
 
+import argparse
 import json
 import shutil
 import time
@@ -43,7 +49,7 @@ from PIL import Image
 from pyproj import Transformer
 from rasterio.transform import from_origin
 
-from common import AREA_UTM, RAW, ROOT
+from common import AREA_UTM, DERIVED, RAW, ROOT
 from manifest import write_entry
 
 OUT = ROOT / "public" / "data" / "ground"
@@ -59,7 +65,7 @@ ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright"
 
 # --- Palette --------------------------------------------------------------------
 # Every colour of the ground, in the order of the indices drawn into the raster.
-# A night variant is a second dict with the same keys.
+# The night variant is a second dict with the same keys.
 PALETTE = {
     "water": "#a9cbe0",
     "land": "#ebe8e1",
@@ -73,6 +79,22 @@ PALETTE = {
     "road": "#ffffff",
     "road_major": "#fbf0d0",  # motorways, trunk and primary roads
 }
+# The ground by night, without the street lamps: water the darkest, then woods and
+# grass, then bare land, and roads the lightest. A rendering choice, like the day's.
+NIGHT_PALETTE = {
+    "water": "#0b1420",
+    "land": "#23252c",
+    "green": "#1c2a22",
+    "wood": "#17241d",
+    "sand": "#2b2a26",
+    "pier": "#26272b",
+    "plaza": "#2c2d33",
+    "path": "#303138",
+    "rail": "#1d1e23",
+    "road": "#34353d",
+    "road_major": "#3a3833",
+}
+assert list(NIGHT_PALETTE) == list(PALETTE)
 COLOUR = {name: index for index, name in enumerate(PALETTE)}
 
 # --- What is drawn ----------------------------------------------------------------
@@ -368,14 +390,20 @@ def manifest_entry(index: dict) -> dict:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--night", action="store_true", help="draw in the night palette, into data/derived/ground-night, for comparison only")
+    night = parser.parse_args().night
+    palette = NIGHT_PALETTE if night else PALETTE
+    out = DERIVED / "ground-night" if night else OUT
+
     started = time.time()
     geometries, colours = shapes()
     tree = shapely.STRtree(geometries)
-    rgb = np.array([[int(colour[i : i + 2], 16) for i in (1, 3, 5)] for colour in PALETTE.values()], np.float32)
+    rgb = np.array([[int(colour[i : i + 2], 16) for i in (1, 3, 5)] for colour in palette.values()], np.float32)
 
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / "tiles").mkdir(parents=True)
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "tiles").mkdir(parents=True)
 
     west, south, east, north = AREA_UTM
     factor = round(OVERVIEW_PIXEL / PIXEL)
@@ -386,11 +414,11 @@ def main() -> None:
         for x in range(west, east, TILE):
             pixels = render(tree, geometries, colours, x, y, rgb)
             name = f"tiles/{x}_{y}.webp"
-            tiles.append({"west": x, "south": y, "file": name, "bytes": save(pixels, OUT / name)})
+            tiles.append({"west": x, "south": y, "file": name, "bytes": save(pixels, out / name)})
             row, column = (north - y - TILE) // OVERVIEW_PIXEL, (x - west) // OVERVIEW_PIXEL
             overview[row : row + small, column : column + small] = shrink(pixels, factor)
         print(f"row {y}: {sum(tile['bytes'] for tile in tiles) / 1e6:.1f} MB so far")
-    overview_bytes = save(overview, OUT / "overview.webp")
+    overview_bytes = save(overview, out / "overview.webp")
 
     index = {
         "crs": "EPSG:25832",
@@ -411,11 +439,12 @@ def main() -> None:
         },
         "attribution": ATTRIBUTION,
         "attributionUrl": ATTRIBUTION_URL,
-        "palette": PALETTE,
+        "palette": palette,
         "tiles": tiles,
     }
-    (OUT / "index.json").write_text(json.dumps(index, indent=1) + "\n")
-    write_entry("ground", manifest_entry(index))
+    (out / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+    if not night:
+        write_entry("ground", manifest_entry(index))
 
     sizes = [tile["bytes"] for tile in tiles]
     largest = tiles[int(np.argmax(sizes))]

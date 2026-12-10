@@ -256,6 +256,25 @@ body {
   border-radius: 2px;
 }
 
+/* Day or night: a switch of its own, between the colours and the layers. */
+#night {
+  margin-top: 10px;
+  padding-top: 8px;
+  font-size: 13px;
+  border-top: 1px solid #d8dee4;
+}
+
+#night label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
+#night input {
+  margin: 0;
+}
+
 /* The switches, a group per theme. */
 .group {
   margin-top: 10px;
