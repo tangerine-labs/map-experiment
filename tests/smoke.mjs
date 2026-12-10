@@ -259,10 +259,13 @@ if (spot) {
   check(hover?.kind === 'building' && hover.id === spot.id, 'the building under the pointer is the hovered one');
   // What a pick costs as the pointer moves over the buildings: every move lights
   // another one up, so a frame is drawn each time, as when a person does it. The
-  // budget is a quarter of a frame, and it is for the pick that is usual: half
-  // of them and 19 in 20 must be within it. One pick alone can be held up by
-  // anything else the machine is doing, and says nothing; the slowest is printed.
-  // (A pick that waited for the frame drawn before it took 11 ms here.)
+  // budget is a quarter of a frame, 4 ms, and it is for the usual pick: the median.
+  // A pick that waited for the frame drawn before it took 11 to 13 ms every time,
+  // and the median catches that. On a quiet machine 19 in 20 are within 3 ms too,
+  // but a video call on the same graphics card took that to 5 and to 10 ms in
+  // some runs with the median still at 2.4, so of those it is asked only that
+  // they stay within one frame, 16.7 ms. The slowest pick alone says nothing,
+  // and is printed.
   await page.evaluate(() => {
     const times = [];
     let last = window.app.picking.lastTime();
@@ -281,7 +284,7 @@ if (spot) {
   const framesDrawn = (await page.evaluate(() => window.app.frames())) - framesBefore;
   const [median, p95, slowest] = [picks[picks.length >> 1], picks[Math.floor(picks.length * 0.95)], picks.at(-1)];
   check(picks.length >= 50 && framesDrawn >= 50, `the pointer was looked under ${picks.length} times as it moved, while ${framesDrawn} frames were drawn`);
-  check(median <= 4 && p95 <= 4, `finding what is under it took ${median.toFixed(2)} ms (median) and ${p95.toFixed(2)} ms (19 in 20); budget 4 ms. The slowest took ${slowest.toFixed(2)} ms`);
+  check(median <= 4 && p95 <= 16.7, `finding what is under it took ${median.toFixed(2)} ms (median; budget 4 ms) and ${p95.toFixed(2)} ms (19 in 20; budget one frame, 16.7 ms). The slowest took ${slowest.toFixed(2)} ms`);
   await page.mouse.move(spot.x, spot.y);
   await frame();
   await page.mouse.click(spot.x, spot.y);
