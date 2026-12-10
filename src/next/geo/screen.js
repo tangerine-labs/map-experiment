@@ -1,6 +1,6 @@
-// Between the scene and the screen: where a point of the scene is drawn, where
-// a line of sight meets the ground, and which of a set of labels fit without
-// covering each other. Pure maths.
+// Between the scene and the screen: where a point of the scene is drawn, how
+// far away what a pixel shows is, whether something stands in front of a place,
+// and which of a set of labels fit without covering each other. Pure maths.
 //
 // A view is { matrix, width, height }: the camera's projection times its view
 // matrix as 16 numbers, column by column, and the viewport in CSS pixels.
@@ -20,43 +20,26 @@ export function toScreen(m, width, height, x, y, z, out) {
 }
 
 /**
- * Where a ray first meets the ground: { point: [x, y, z], distance }, or null
- * if it does not within `far` metres. `origin` and `direction` (a unit vector)
- * are in the scene's frame and `ground(x, z)` is the height of the ground.
- *
- * The ray is walked in steps of `stride` times its height above the ground, at
- * least `minStep`, and the crossing is then closed in on. A ridge narrower than
- * a step can be stepped over; the terrain has none that sharp. `ceiling` is a
- * height the ground never reaches: a ray climbing above it is given up on.
+ * Metres in front of the camera of what a pixel shows, from the four bytes that
+ * three packs a depth into (MeshDepthMaterial with RGBADepthPacking). `near` and
+ * `far` are the camera's. Infinity for a pixel on which nothing was drawn.
  */
-export function groundHit(origin, direction, ground, { far, minStep = 1, stride = 0.5, ceiling = 500 }) {
-  const [ox, oy, oz] = origin;
-  const [dx, dy, dz] = direction;
-  const above = (t) => oy + dy * t - ground(ox + dx * t, oz + dz * t);
-  let t = 0;
-  let height = above(0);
-  if (height < 0) return null;
-  while (t < far) {
-    if (dy >= 0 && oy + dy * t > ceiling) return null;
-    const next = Math.min(t + Math.max(minStep, height * stride), far);
-    const nextHeight = above(next);
-    if (nextHeight <= 0) {
-      let low = t;
-      let high = next;
-      for (let i = 0; i < 24 && high - low > 0.01; i++) {
-        const middle = (low + high) / 2;
-        if (above(middle) > 0) low = middle;
-        else high = middle;
-      }
-      const x = ox + dx * high;
-      const z = oz + dz * high;
-      return { point: [x, ground(x, z), z], distance: high };
-    }
-    if (next === far) break;
-    t = next;
-    height = nextHeight;
-  }
-  return null;
+export function unpackDepth(red, green, blue, alpha, near, far) {
+  if (red === 255 && green === 255 && blue === 255 && alpha === 255) return Infinity;
+  const z = red / 256 + green / 65536 + blue / 16777216 + alpha / 4278190080; // 0 at the near plane, 1 at the far
+  return (near * far) / (far - z * (far - near));
+}
+
+/**
+ * Whether a place is hidden by something in front of it. `eye` and `place` are
+ * [x, y, z] in the scene, `depth` is how far in front of the camera the place
+ * is, and `seen` how far what its pixel shows is. Something standing on the
+ * place or right by it does not hide it: only what stands more than `slack`
+ * metres nearer the eye, measured on the map.
+ */
+export function hiddenBehind(eye, place, depth, seen, slack) {
+  if (!(seen < depth)) return false;
+  return Math.hypot(place[0] - eye[0], place[2] - eye[2]) * (1 - seen / depth) > slack;
 }
 
 /**

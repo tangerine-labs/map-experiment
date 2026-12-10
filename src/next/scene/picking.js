@@ -1,42 +1,100 @@
-// What is under the pointer: a building, a tree or neither. The scene's twin,
-// the pick scene, is drawn into a target of a single pixel: the one under the
-// pointer. In it a building or a tree has a colour that says which it is, and
-// the ground the colour that means nothing, so what stands behind a rise in the
-// ground is not found through it. Tiles the pointer is not over are culled
+// What is under the pointer, and how far away it is. The scene's twin, the pick
+// scene, holds the same shapes as the scene: the ground, the buildings and the
+// trees. It is drawn in one of two ways.
+//
+// To find out what a pixel shows, it is drawn into a target of a single pixel,
+// the one asked about: a building or a tree in a colour that says which it is,
+// and the ground in the colour that means nothing, so what stands behind a rise
+// in the ground is not found through it. Tiles the pixel is not on are culled
 // before they are drawn, so this costs a few draw calls and one pixel read,
 // whatever is on screen.
-import { WebGLRenderTarget } from 'three';
+//
+// To find out how far away what a pixel shows is, it is drawn with every shape
+// in the colour of its depth (three's own depth material): into the single
+// pixel, or, for many places at once, the whole view into a small picture.
+import { Color, DoubleSide, MeshDepthMaterial, RGBADepthPacking, WebGLRenderTarget } from 'three';
+import { unpackDepth } from '../geo/screen.js';
 import { TREE_MARK } from './trees.js';
-
-const CLICK_SLACK = 4; // pixels the pointer may move between press and release of a click
 
 const same = (a, b) => a === b || (a && b && a.kind === b.kind && a.id === b.id);
 
 /**
- * Keeps `state.hover` ({ kind, id } or null) and calls `onSelect(hit)` on a
- * click. A hit is { kind: 'tree', id } with the tree's number, what the building
- * scene's `resolve` gives for a building, or null. `buildings` is the building
- * scene. Returns `at(x, y)`, the hit at a point of the canvas in CSS pixels, and
- * `lastTime()`, the milliseconds the last pick took.
+ * Keeps `state.hover` ({ kind, id } or null). `buildings` is the building
+ * scene. Returns
+ *
+ *   at(x, y)       what a point of the canvas (CSS pixels) shows: { kind: 'tree',
+ *                  id } with the tree's number, what the building scene's
+ *                  `resolve` gives for a building, or null
+ *   depthAt(x, y)  metres in front of the camera of what it shows, the ground
+ *                  included; Infinity where there is nothing
+ *   depths(scale)  the same for the whole view at once, from a picture `scale`
+ *                  times smaller than the canvas: a function (x, y) -> metres
+ *   lastTime()     the milliseconds the last at() took
  */
-export function createPicking({ canvas, renderer, pickScene, camera, buildings, state, onSelect }) {
+export function createPicking({ canvas, renderer, pickScene, camera, buildings, state }) {
   const target = new WebGLRenderTarget(1, 1);
   const pixel = new Uint8Array(4);
+  // Both sides, as the buildings are drawn: a few of the city model's walls are wound inwards.
+  const depthMaterial = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
+  const clear = new Color();
+  let picture = null; // the target for depths(), made when first asked for
+  let bytes = new Uint8Array(0);
   let took = 0;
+
+  // Draw the pick scene into `into`: in its own colours, or in those of `material`.
+  function draw(into, material) {
+    const colour = renderer.getClearColor(clear).getHex();
+    const alpha = renderer.getClearAlpha();
+    // Nothing drawn reads as no building and no tree, or as the far end of the view.
+    renderer.setClearColor(material ? 0xffffff : 0x000000, material ? 1 : 0);
+    pickScene.overrideMaterial = material;
+    renderer.setRenderTarget(into);
+    renderer.clear();
+    renderer.render(pickScene, camera);
+    renderer.setRenderTarget(null);
+    pickScene.overrideMaterial = null;
+    renderer.setClearColor(colour, alpha);
+  }
+
+  function read(x, y, material) {
+    const { width, height } = state.get().viewport;
+    camera.setViewOffset(width, height, Math.floor(x), Math.floor(y), 1, 1);
+    draw(target, material);
+    renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel);
+    camera.clearViewOffset();
+    return pixel;
+  }
 
   function at(x, y) {
     const started = performance.now();
-    const { width, height } = state.get().viewport;
-    camera.setViewOffset(width, height, Math.floor(x), Math.floor(y), 1, 1);
-    renderer.setRenderTarget(target);
-    renderer.clear();
-    renderer.render(pickScene, camera);
-    renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel);
-    renderer.setRenderTarget(null);
-    camera.clearViewOffset();
+    read(x, y, null);
     took = performance.now() - started;
     if (pixel[3] === TREE_MARK) return { kind: 'tree', id: pixel[0] + pixel[1] * 256 + pixel[2] * 65536 };
     return buildings.resolve(pixel);
+  }
+
+  function depthAt(x, y) {
+    read(x, y, depthMaterial);
+    return unpackDepth(...pixel, camera.near, camera.far);
+  }
+
+  function depths(scale) {
+    const { width, height } = state.get().viewport;
+    const columns = Math.max(1, Math.round(width / scale));
+    const rows = Math.max(1, Math.round(height / scale));
+    if (!picture) picture = new WebGLRenderTarget(columns, rows);
+    if (picture.width !== columns || picture.height !== rows) picture.setSize(columns, rows);
+    if (bytes.length !== columns * rows * 4) bytes = new Uint8Array(columns * rows * 4);
+    draw(picture, depthMaterial);
+    renderer.readRenderTargetPixels(picture, 0, 0, columns, rows, bytes);
+    const { near, far } = camera;
+    return (x, y) => {
+      const column = Math.floor((x / width) * columns);
+      const row = rows - 1 - Math.floor((y / height) * rows); // the picture's first row is the bottom one
+      if (column < 0 || row < 0 || column >= columns || row >= rows) return Infinity;
+      const i = (row * columns + column) * 4;
+      return unpackDepth(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], near, far);
+    };
   }
 
   const position = (event) => {
@@ -67,17 +125,5 @@ export function createPicking({ canvas, renderer, pickScene, camera, buildings, 
     setHover(null);
   });
 
-  let pressed = null;
-  canvas.addEventListener('pointerdown', (event) => {
-    pressed = event.button === 0 ? position(event) : null;
-  });
-  canvas.addEventListener('pointerup', (event) => {
-    if (!pressed || event.button !== 0) return;
-    const [x, y] = position(event);
-    const moved = Math.hypot(x - pressed[0], y - pressed[1]);
-    pressed = null;
-    if (moved <= CLICK_SLACK) onSelect(at(x, y));
-  });
-
-  return { at, lastTime: () => took };
+  return { at, depthAt, depths, lastTime: () => took };
 }

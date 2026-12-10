@@ -1,44 +1,61 @@
-// The panel of overlay switches: a collapsible group per theme. Which overlays
-// are on is `state.overlays`; this keeps the switches and the state in step.
+// The switches in the panel: a collapsible group per theme, with a switch for
+// each overlay and one for the trees. Which overlays are on is `state.overlays`,
+// and whether the trees are drawn `state.trees`; this keeps the switches and the
+// state in step.
 import { GROUPS, drawnAt } from '../data/overlays.js';
 import { distanceToZoom } from '../geo/view.js';
+import { element } from './dom.js';
 
-const element = (tag, className, text) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
+// What is part of the scene rather than an overlay, by the group it is listed
+// in: a flag in the state each. The municipal trees stand where the overlay of
+// them used to be listed.
+const SCENE = { inventory: [{ flag: 'trees', label: 'Municipal trees' }] };
 
 /** Fill `panel` with the switches. */
 export function connectOverlayPanel(panel, state) {
   const rows = [];
+  const flags = [];
+
+  const switchRow = (text, onChange) => {
+    const row = element('div', 'overlay');
+    const label = element('label');
+    const input = element('input');
+    input.type = 'checkbox';
+    input.addEventListener('change', () => onChange(input.checked));
+    label.append(input, text);
+    row.append(label);
+    return { row, label, input };
+  };
+
   for (const group of GROUPS) {
     const details = element('details', 'group');
     details.open = Boolean(group.open);
     details.append(element('summary', '', group.title));
+    for (const { flag, label } of SCENE[group.id] ?? []) {
+      const { row, input } = switchRow(label, (on) => state.set({ [flag]: on }));
+      details.append(row);
+      flags.push({ flag, input });
+    }
     for (const item of group.items) {
-      const row = element('div', 'overlay');
-      const label = element('label');
-      const input = element('input');
-      input.type = 'checkbox';
+      const { row, label, input } = switchRow(item.label, (on) => {
+        const others = state.get().overlays.filter((id) => id !== item.id);
+        state.set({ overlays: on ? [...others, item.id] : others });
+      });
       const dot = element('span', item.kind === 'area' ? 'dot outline' : 'dot');
       dot.style.color = item.colour;
-      label.append(input, item.label, dot);
+      label.append(dot);
       const hint = element('span', 'hint');
       hint.hidden = true;
-      input.addEventListener('change', () => {
-        const others = state.get().overlays.filter((id) => id !== item.id);
-        state.set({ overlays: input.checked ? [...others, item.id] : others });
-      });
-      row.append(label, hint);
+      row.append(hint);
       details.append(row);
       rows.push({ item, input, hint, shown: '' });
     }
     panel.append(details);
   }
 
-  const show = ({ overlays, overlayErrors, camera, viewport }) => {
+  const show = (next) => {
+    const { overlays, overlayErrors, camera, viewport } = next;
+    for (const { flag, input } of flags) input.checked = Boolean(next[flag]);
     const zoom = distanceToZoom(camera.distance, camera.lat, viewport.height);
     for (const row of rows) {
       const on = overlays.includes(row.item.id);

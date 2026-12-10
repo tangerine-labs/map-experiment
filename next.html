@@ -4,29 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>Copenhagen 3D</title>
+    <title>Copenhagen 3D · lidar building heights</title>
   </head>
   <body>
     <canvas id="scene"></canvas>
     <div id="labels"></div>
-    <div id="popup" hidden></div>
     <p id="message" hidden></p>
-    <aside class="panel">
-      <h1>Copenhagen in 3D</h1>
-      <p>Building heights measured from the national lidar survey, with register data. Click a building or a tree for its details.</p>
+    <details class="panel" id="panel" open>
+      <summary><h1>Copenhagen in 3D</h1></summary>
+      <p>Building heights measured from the national lidar survey, with register data and Copenhagen Municipality's open map layers. Click anything for its details.</p>
       <label class="field">
         Colour buildings by
         <select id="mode"></select>
       </label>
       <div class="legend" id="legend" hidden></div>
-      <div id="layers"></div>
       <div id="overlays"></div>
-    </aside>
-    <aside id="building" class="building-popup" hidden></aside>
-    <aside id="tree" class="building-popup" hidden></aside>
+    </details>
+    <aside id="details" hidden></aside>
     <button id="compass" type="button"></button>
     <div id="scale"></div>
-    <div id="attribution"></div>
+    <details id="attribution" open>
+      <summary>Data</summary>
+      <span id="credits"></span>
+    </details>
 
     <script type="module" src="/src/next/app.js"></script>
   </body>

@@ -31,6 +31,7 @@ body {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
+/* The credits, bottom right. They fold away under their heading. */
 #attribution {
   position: absolute;
   right: 0;
@@ -40,6 +41,26 @@ body {
   font-size: 12px;
   background: rgba(255, 255, 255, 0.75);
   border-top-left-radius: 4px;
+}
+
+#attribution summary {
+  float: left;
+  margin-right: 4px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+#attribution summary::-webkit-details-marker {
+  display: none;
+}
+
+#attribution summary::after {
+  content: " ▸";
+}
+
+#attribution[open] summary::after {
+  content: ":";
 }
 
 #attribution a {
@@ -97,14 +118,14 @@ body {
   border-top: 12px solid #8c959f;
 }
 
-/* The panel with the colour menu and its legend, as in the legacy viewer. */
+/* The panel: what this is, the colour menu with its legend, and the switches. */
 .panel {
   position: absolute;
   top: 12px;
   left: 12px;
   box-sizing: border-box;
   width: 250px;
-  max-height: calc(100vh - 60px);
+  max-height: calc(100vh - 24px);
   padding: 14px 16px;
   overflow-y: auto;
   background: rgba(255, 255, 255, 0.94);
@@ -112,9 +133,35 @@ body {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
+/* Its heading folds it away, which a narrow screen needs. */
+.panel > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+}
+
+.panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.panel > summary::after {
+  content: "▾";
+  color: #57606a;
+}
+
+.panel:not([open]) > summary::after {
+  content: "▸";
+}
+
 .panel h1 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 16px;
+}
+
+.panel[open] > summary {
+  margin-bottom: 4px;
 }
 
 .panel p {
@@ -179,8 +226,88 @@ body {
   border-radius: 2px;
 }
 
-/* The details of the clicked building. */
-.building-popup {
+/* The switches, a group per theme. */
+.group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #d8dee4;
+}
+
+.group summary {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.overlay {
+  margin-top: 5px;
+  font-size: 13px;
+}
+
+.overlay label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.overlay input {
+  margin: 0;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dot.outline {
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  background: none;
+}
+
+.hint {
+  display: block;
+  margin-left: 19px;
+  font-size: 11px;
+  color: #9a6700;
+}
+
+.hint[hidden] {
+  display: none;
+}
+
+/* Names on the map. Each is moved by its transform alone, so a frame costs no layout. */
+#labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.map-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 8em;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  /* A white halo around the letters. */
+  text-shadow:
+    1.5px 0 0 #fff, -1.5px 0 0 #fff, 0 1.5px 0 #fff, 0 -1.5px 0 #fff,
+    1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff,
+    0 0 2px #fff;
+}
+
+/* The details of what was clicked. */
+#details {
   position: absolute;
   top: 58px;
   right: 12px;
@@ -194,7 +321,7 @@ body {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
-.building-popup .close {
+#details .close {
   float: right;
   margin: -4px -6px 0 6px;
   padding: 0 4px;
@@ -206,65 +333,82 @@ body {
   border: none;
 }
 
-.building-popup h2 {
-  margin: 0 0 6px;
-  font-size: 15px;
-}
-
-.building-popup table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.building-popup td {
-  padding: 1px 0;
-  vertical-align: top;
-}
-
-.building-popup td:first-child {
-  padding-right: 14px;
-  color: #57606a;
-  white-space: nowrap;
-}
-
-.building-popup td:last-child {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.building-popup .note {
-  margin: 6px 0 0;
-  font-size: 11px;
-  color: #57606a;
-}
-
-.building-popup a {
-  display: inline-block;
-  margin-top: 6px;
-  font-size: 11px;
-}
-
-.building-popup .kicker {
+#details .kicker {
   margin: 0 0 2px;
   font-size: 11px;
   color: #57606a;
 }
 
-/* The layer switches, at the foot of the panel. */
-#layers {
-  margin-top: 10px;
+#details .secondary {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #d8dee4;
+}
+
+#details h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+#details h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+#details table {
+  width: 100%;
+  border-collapse: collapse;
   font-size: 12px;
+}
+
+#details td {
+  padding: 1px 0;
+  vertical-align: top;
+}
+
+#details td:first-child {
+  padding-right: 14px;
+  color: #57606a;
+  white-space: nowrap;
+}
+
+#details td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#details .note {
+  margin: 6px 0 0;
+  font-size: 11px;
   color: #57606a;
 }
 
-#layers label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  cursor: pointer;
+#details a {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
 }
 
-#layers input {
-  margin: 0;
+/* A narrow screen: the details lie along the bottom, and the panel leaves room for them. */
+@media (max-width: 640px) {
+  .panel {
+    top: 8px;
+    left: 8px;
+    width: min(250px, calc(100vw - 62px));
+    max-height: calc(100vh - 16px);
+    padding: 10px 12px;
+  }
+
+  #details {
+    top: auto;
+    right: 8px;
+    bottom: 34px; /* above the scale and the credits */
+    left: 8px;
+    width: auto;
+    max-height: 45vh;
+  }
+
+  #attribution {
+    max-width: calc(100% - 110px);
+  }
 }

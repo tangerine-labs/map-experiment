@@ -1,7 +1,9 @@
 // Names on the map, as page elements in the system font. `state.labels` lists
 // them, most important first: { key, text, colour, position: [x, y, z] }. Their
 // places on the screen are worked out in update(), which the app calls as part
-// of drawing a frame: nothing here runs while the picture stands still.
+// of drawing a frame: nothing here runs while the picture stands still. A name
+// whose spot is behind a hill or a building is left out: the app says which
+// with hide().
 //
 // A frame only ever changes an element's transform and visibility, neither of
 // which makes the browser lay the page out again. A label's size is measured
@@ -20,6 +22,7 @@ export function connectLabels(container, state) {
   let shown = new Uint8Array(0);
   const at = [0, 0, 0];
   const cost = { frames: 0, milliseconds: 0, last: 0, shown: 0 };
+  let hidden = new Set(); // keys of the labels that something stands in front of
 
   // Make the elements for new labels and drop those of labels that are gone.
   function sync(labels) {
@@ -67,7 +70,7 @@ export function connectLabels(container, state) {
       const [x, y, z] = labels[i].position;
       const entry = entries[i];
       const b = i * 4;
-      const seen = toScreen(view.matrix, view.width, view.height, x, y, z, at) && at[2] <= furthest;
+      const seen = !hidden.has(labels[i].key) && toScreen(view.matrix, view.width, view.height, x, y, z, at) && at[2] <= furthest;
       // Whole pixels, so the text stays sharp.
       const left = Math.round(at[0] - entry.width / 2);
       const top = Math.round(at[1] - entry.height / 2);
@@ -105,5 +108,12 @@ export function connectLabels(container, state) {
     cost.frames++;
   }
 
-  return { update, cost };
+  /** Leave out the labels with these keys (a Set). Returns whether that is a change. */
+  function hide(keys) {
+    const changed = keys.size !== hidden.size || [...keys].some((key) => !hidden.has(key));
+    hidden = keys;
+    return changed;
+  }
+
+  return { update, hide, cost };
 }

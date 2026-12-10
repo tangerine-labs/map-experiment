@@ -5,7 +5,7 @@ import './style.css';
 import { loadBuildings } from './data/buildings.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
-import { describeTree, loadTrees } from './data/trees.js';
+import { loadTrees } from './data/trees.js';
 import { createFrame, gridConvergence } from './geo/projection.js';
 import { viewRange } from './geo/view.js';
 import { DEFAULT_MODE } from './modes.js';
@@ -13,28 +13,29 @@ import { connectOverlays } from './overlays.js';
 import { createBuildingScene } from './scene/buildings.js';
 import { createCamera } from './scene/camera.js';
 import { createPicking } from './scene/picking.js';
+import { createProjector } from './scene/projector.js';
 import { createRenderer } from './scene/renderer.js';
 import { createSky } from './scene/sky.js';
 import { createTerrainScene } from './scene/terrain.js';
 import { createTreeScene } from './scene/trees.js';
+import { connectSelection } from './select.js';
 import { createStore } from './state.js';
 import { SOURCES, showAttribution } from './ui/attribution.js';
-import { connectBuilding } from './ui/building.js';
-import { onClick } from './ui/click.js';
 import { connectCompass } from './ui/compass.js';
+import { connectDetails } from './ui/details.js';
 import { cameraFromHash, connectHash } from './ui/hash.js';
-import { connectLayers } from './ui/layers.js';
 import { connectModes } from './ui/modes.js';
+import { connectOverlayPanel } from './ui/overlays.js';
 import { connectScale } from './ui/scale.js';
-import { connectTree } from './ui/tree.js';
 
 const DATA = `${import.meta.env.BASE_URL}data/`;
 const OVERLAYS = `${import.meta.env.BASE_URL}overlays/`;
 
-// Where the legacy viewer opens.
+// The view the page opens with, unless the URL names another.
 const START = '#15.3/55.6632/12.5743/-17/60';
 
 const MAX_TILES = 48; // detailed terrain tiles kept; each is a square kilometre, with its picture
+const NARROW = 640; // CSS pixels: up to this width the page is laid out for a phone (style.css)
 const SHADOW_SIZE = 4096; // texels along a side of the sun's shadow map
 const MAX_ANISOTROPY = 8; // samples along the line of sight for the ground's picture at a low angle
 // Detailed tiles are loaded within this many metres of the point looked at: more
@@ -51,7 +52,7 @@ const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(di
 async function start() {
   const manifest = await loadManifest(DATA);
   const frame = createFrame(manifest.origin);
-  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null, trees: true });
+  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selection: null, trees: true });
 
   const { renderer, scene, pickScene, invalidate, beforeDraw, setCamera, frames, drawn } = createRenderer({
     canvas: document.getElementById('scene'),
@@ -113,14 +114,20 @@ async function start() {
   city = createBuildingScene({ scene, pickScene, frame, tiling: buildings.tiling, invalidate, reshaped: sky.touch });
   let forest = null;
   let marked = '';
-  const mark = ({ mode, hover, selected }) => {
+  let ringed = null;
+  const mark = ({ mode, hover, selection }) => {
     city.setMode(mode);
-    const ids = (kind) => [hover, selected].filter((thing) => thing?.kind === kind).map((thing) => thing.id);
+    const ids = (kind) => [hover, selection?.highlight].filter((thing) => thing?.kind === kind).map((thing) => thing.id);
     city.setHighlight(ids('building'));
     const trees = [...new Set(ids('tree'))];
     if (forest && trees.join() !== marked) {
       marked = trees.join();
       forest.mark(trees);
+    }
+    const spot = selection?.marker ?? null;
+    if (overlays && spot !== ringed) {
+      ringed = spot;
+      overlays.mark(spot);
     }
   };
   state.subscribe(mark);
@@ -135,26 +142,8 @@ async function start() {
   });
   beforeDraw(update);
 
-  // A click selects the building or the tree under it. A building's details
-  // follow when they are read; a tree's are in the table already.
-  const picking = createPicking({
-    canvas: renderer.domElement,
-    renderer,
-    pickScene,
-    camera,
-    buildings: city,
-    state,
-    async onSelect(hit) {
-      if (hit?.kind !== 'building') {
-        state.set({ selected: hit && { kind: hit.kind, id: hit.id } });
-        return;
-      }
-      const chosen = { kind: 'building', id: hit.id, properties: null };
-      state.set({ selected: chosen });
-      const properties = await buildings.describe(hit.level, hit.key, hit.k);
-      if (state.get().selected === chosen) state.set({ selected: { ...chosen, properties } });
-    },
-  });
+  const picking = createPicking({ canvas: renderer.domElement, renderer, pickScene, camera, buildings: city, state });
+  const projector = createProjector({ camera, state });
 
   // Follow the view: haze at the right distance, detailed ground around the
   // point looked at.
@@ -195,36 +184,28 @@ async function start() {
     })
     .catch((error) => console.error(error));
 
-  connectLayers(document.getElementById('layers'), state);
   overlays = connectOverlays({
     state,
     scene,
-    camera,
+    projector,
     frame,
     terrain,
     base: OVERLAYS,
     beforeDraw,
     invalidate,
-    elements: {
-      panel: document.getElementById('overlays'),
-      labels: document.getElementById('labels'),
-      popup: document.getElementById('popup'),
-    },
+    depths: picking.depths,
+    labels: document.getElementById('labels'),
   });
 
-  // One click handler for everything, so a click opens a single popup. Other
-  // things that can be clicked join in here: a building under the pointer gives
-  // its depth to pick(), which then passes over the dots behind it, and its
-  // sections to describe(), which puts them between a dot and the areas.
-  const whatIsAt = (x, y) => overlays.describe(overlays.pick(x, y));
-  onClick(renderer.domElement, (x, y) => state.set({ selection: whatIsAt(x, y) }));
+  // One answer to what is under the pointer, and one thing a click does.
+  const selection = connectSelection({ canvas: renderer.domElement, state, picking, projector, overlays, buildings, trees: () => treeTable });
 
   // Credits follow what is on the map.
   let credited = null;
   const credit = (next) => {
     if (next.overlays === credited) return;
     credited = next.overlays;
-    showAttribution(document.getElementById('attribution'), [...SOURCES, ...overlays.sources()]);
+    showAttribution(document.getElementById('credits'), [...SOURCES, ...overlays.sources()]);
   };
   state.subscribe(credit);
   credit(state.get());
@@ -232,11 +213,13 @@ async function start() {
   connectScale(document.getElementById('scale'), state);
   connectHash(state);
   connectModes(document.getElementById('mode'), document.getElementById('legend'), state);
-  connectBuilding(document.getElementById('building'), state);
-  connectTree(document.getElementById('tree'), state, (id) => treeTable && describeTree(treeTable, id));
+  connectOverlayPanel(document.getElementById('overlays'), state);
+  connectDetails(document.getElementById('details'), state);
+  // On a narrow screen the panel and the credits start folded away.
+  if (state.get().viewport.width <= NARROW) for (const id of ['panel', 'attribution']) document.getElementById(id).open = false;
 
   // Handy in the browser console.
-  window.app = { overlays, whatIsAt, state, manifest, frame, terrain, ground, sky, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
+  window.app = { overlays, selection, projector, state, manifest, frame, terrain, ground, sky, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
 }
 
 start().catch((error) => {

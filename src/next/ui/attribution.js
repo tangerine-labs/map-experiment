@@ -7,8 +7,8 @@ const LICENCES = {
 };
 
 /**
- * What the viewer draws so far, each with the credit its licence asks for. A
- * layer added to the scene gets its line here.
+ * What the viewer always draws, each with the credit its licence asks for. The
+ * overlays that are switched on add theirs (data/overlays.js).
  */
 export const SOURCES = [
   { text: 'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },

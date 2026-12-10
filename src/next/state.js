@@ -9,16 +9,14 @@
 //   hover     what is under the pointer, { kind, id }, or null: `kind` is
 //             'building' with the building's id, or 'tree' with the tree's
 //             number in the tree table
-//   selected  what was clicked, or null: { kind: 'building', id, properties },
-//             where `properties` is null until the building's details have
-//             been read, or { kind: 'tree', id }
 //   trees     whether the trees are drawn
+//   selection what was clicked, or null: what the details panel shows of it and
+//             what is marked on the map (see select.js)
 //
 // Added by overlays.js:
 //   overlays       ids of the overlays that are switched on
 //   overlayErrors  { id: message } for those that could not be loaded
 //   labels         names on the map: [{ key, text, colour, position: [x, y, z] }]
-//   selection      what the popup shows: { anchor: [x, y, z], sections, overlays }, or null
 
 export function createStore(initial) {
   let state = initial;

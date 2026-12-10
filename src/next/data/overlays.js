@@ -4,25 +4,26 @@
 // point. The files are written by scripts/build_overlays.py.
 //
 // A loaded point overlay is
-//   { item, kind: 'point', positions, properties, squares }
+//   { item, kind: 'point', positions, properties }
 // with `positions` holding x, y, z per point and `properties[i]` the i-th
 // point's. A loaded area overlay is
-//   { item, kind: 'area', features, segments, squares, labels }
-// with `segments` holding x, y, z, x, y, z per piece of outline. In both, y is
-// the ground: 0 until settle() has put it there. `squares` says which of the
-// numbers stand on which square of the terrain, so that a square whose heights
-// change can be settled alone.
+//   { item, kind: 'area', features, edges, profiles, segments, labels }
+// with `segments` holding x, y, z, x, y, z per straight piece of outline. An
+// outline is cut into no more pieces than it takes to follow the ground:
+// `edges` are the outlines' own edges and `profiles` where each is bent. In
+// both kinds y is the ground: 0 until settle() has put it there.
 import { toScreen } from '../geo/screen.js';
 
 const CC_BY = 'CC BY 4.0';
 const CC0 = 'CC0 1.0';
 
 // kind: 'area' is outlines with names, 'point' a dot per feature. `title` and
-// `fields` ([property, label, format]) fill the popup. `minzoom` is the zoom a
-// point overlay is drawn from. `licence` is the one the municipality's
-// catalogue states (scripts/fetch_kk.py).
+// `fields` ([property, label, format]) fill the details of a clicked feature.
+// `minzoom` is the zoom a point overlay is drawn from. `licence` is the one the
+// municipality's catalogue states (scripts/fetch_kk.py).
 export const GROUPS = [
   {
+    id: 'planning',
     title: 'Boundaries and planning',
     open: true,
     items: [
@@ -41,6 +42,7 @@ export const GROUPS = [
     ],
   },
   {
+    id: 'inventory',
     title: 'City inventory',
     items: [
       { id: 'bins', kind: 'point', label: 'Litter bins', colour: '#5c677d', minzoom: 13, title: (p) => p.type ?? 'Litter bin', fields: [['place', 'Place']] },
@@ -65,7 +67,7 @@ const BY_ID = new Map(OVERLAYS.map((item) => [item.id, item]));
 
 export const overlayById = (id) => BY_ID.get(id);
 
-/** Whether an overlay is drawn at a zoom (the legacy viewer's zoom levels). */
+/** Whether an overlay is drawn at a zoom (see geo/view.js for what a zoom is). */
 export const drawnAt = (item, zoom) => zoom >= (item.minzoom ?? 0);
 
 const ramp = (stops) => (zoom) => {
@@ -91,7 +93,8 @@ export const LINE_WIDTH = 1.8; // pixels, for the outlines
 export function overlaySources(ids) {
   const on = OVERLAYS.filter((item) => ids.includes(item.id));
   return [CC_BY, CC0].flatMap((licence) => {
-    const names = on.filter((item) => (item.licence ?? CC_BY) === licence).map((item) => item.label.toLowerCase());
+    // In the middle of a sentence: without the capital, unless it is an abbreviation's.
+    const names = on.filter((item) => (item.licence ?? CC_BY) === licence).map(({ label }) => (/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1)));
     if (!names.length) return [];
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
     return [{ text: `${list[0].toUpperCase()}${list.slice(1)} © Københavns Kommune`, licence }];
@@ -99,11 +102,12 @@ export function overlaySources(ids) {
 }
 
 /**
- * What a click on a feature shows: { kicker, title, rows, link, secondary }.
- * `rows` are [label, value] pairs and `link` is { href, text } or null.
- * `secondary` is for a section below the popup's main subject.
+ * What a click on a feature shows, as a section of the details panel
+ * (ui/details.js): { kicker, title, rows, link, secondary }. `rows` are
+ * [label, value] pairs and `link` is { href, text } or null. `secondary` is for
+ * a section below the panel's main subject.
  */
-export function popupContent(item, properties, secondary = false) {
+export function featureSection(item, properties, secondary = false) {
   const p = properties;
   return {
     kicker: item.label,
@@ -118,13 +122,8 @@ export function popupContent(item, properties, secondary = false) {
 
 // --- From GeoJSON to the viewer's frame ---------------------------------------
 
-const STEP = 8; // metres between the points an outline is bent to the ground at
-
-function addTo(squares, key, index) {
-  const list = squares.get(key);
-  if (list) list.push(index);
-  else squares.set(key, [index]);
-}
+const STEP = 4; // metres between the places along an outline where the ground's height is read: the terrain's own spacing
+const BEND = 0.25; // metres the ground may leave a straight piece of outline before the piece is cut in two
 
 // A ring as x, z pairs, closed: the last point repeats the first.
 function ringOf(coordinates, frame) {
@@ -141,47 +140,105 @@ function ringArea(ring) {
   return sum / 2;
 }
 
-/**
- * Cut the outlines of `rings` into pieces at most `step` metres long. Returns
- * x, 0, z, x, 0, z per piece.
- */
-export function outlineSegments(rings, step = STEP) {
-  const pieces = (ring, i) => Math.max(1, Math.ceil(Math.hypot(ring[i + 2] - ring[i], ring[i + 3] - ring[i + 1]) / step));
+/** The edges of `rings` (x, z pairs each, closed), as x, z, x, z per edge. */
+export function ringEdges(rings) {
   let count = 0;
-  for (const ring of rings) for (let i = 0; i + 3 < ring.length; i += 2) count += pieces(ring, i);
-  const segments = new Float32Array(count * 6);
+  for (const ring of rings) count += Math.max(0, ring.length / 2 - 1);
+  const edges = new Float32Array(count * 4);
   let at = 0;
-  for (const ring of rings) {
-    for (let i = 0; i + 3 < ring.length; i += 2) {
-      const n = pieces(ring, i);
-      const dx = (ring[i + 2] - ring[i]) / n;
-      const dz = (ring[i + 3] - ring[i + 1]) / n;
-      for (let k = 0; k < n; k++, at += 6) {
-        segments[at] = ring[i] + dx * k;
-        segments[at + 2] = ring[i + 1] + dz * k;
-        // The last piece ends on the corner itself, so that rings stay closed.
-        segments[at + 3] = k === n - 1 ? ring[i + 2] : ring[i] + dx * (k + 1);
-        segments[at + 5] = k === n - 1 ? ring[i + 3] : ring[i + 1] + dz * (k + 1);
+  for (const ring of rings) for (let i = 0; i + 3 < ring.length; i += 2, at += 4) edges.set(ring.subarray(i, i + 4), at);
+  return edges;
+}
+
+const stack = [];
+
+/**
+ * Where to bend a straight line so that it follows the ground. `heights` holds
+ * the ground's height at `count` places evenly spaced along the line, both ends
+ * included. Returns the places to bend it at, in order, with the two ends: the
+ * line is cut at the place it is furthest from the ground, and each part again,
+ * until every part is within `tolerance` metres of the ground all along.
+ */
+export function bendsOf(heights, count, tolerance = BEND) {
+  const kept = [0, count - 1];
+  stack.length = 0;
+  stack.push(0, count - 1);
+  while (stack.length) {
+    const b = stack.pop();
+    const a = stack.pop();
+    let worst = tolerance;
+    let at = -1;
+    for (let k = a + 1; k < b; k++) {
+      const off = Math.abs(heights[k] - (heights[a] + ((heights[b] - heights[a]) * (k - a)) / (b - a)));
+      if (off > worst) {
+        worst = off;
+        at = k;
       }
     }
+    if (at < 0) continue;
+    kept.push(at);
+    stack.push(a, at, at, b);
   }
+  return kept.sort((p, q) => p - q);
+}
+
+let heights = new Float32Array(64);
+
+// One edge on the ground: how far along the edge (0 to 1) and how high, for
+// each end of its pieces.
+function profileOf(edges, i, ground) {
+  const x0 = edges[i * 4];
+  const z0 = edges[i * 4 + 1];
+  const dx = edges[i * 4 + 2] - x0;
+  const dz = edges[i * 4 + 3] - z0;
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / STEP));
+  if (heights.length < n + 1) heights = new Float32Array(2 * n + 1);
+  for (let k = 0; k <= n; k++) heights[k] = ground(x0 + (dx * k) / n, z0 + (dz * k) / n);
+  const bends = bendsOf(heights, n + 1);
+  const profile = new Float32Array(bends.length * 2);
+  bends.forEach((k, j) => {
+    profile[j * 2] = k / n;
+    profile[j * 2 + 1] = heights[k];
+  });
+  return profile;
+}
+
+const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
+// The pieces of every edge, end to end: x, y, z, x, y, z each.
+function segmentsOf(edges, profiles) {
+  let count = 0;
+  for (const profile of profiles) count += profile.length / 2 - 1;
+  const segments = new Float32Array(count * 6);
+  let at = 0;
+  profiles.forEach((profile, i) => {
+    const x0 = edges[i * 4];
+    const z0 = edges[i * 4 + 1];
+    const x1 = edges[i * 4 + 2];
+    const z1 = edges[i * 4 + 3];
+    for (let j = 0; j + 3 < profile.length; j += 2, at += 6) {
+      const from = profile[j];
+      const to = profile[j + 2];
+      segments[at] = x0 + (x1 - x0) * from;
+      segments[at + 1] = profile[j + 1];
+      segments[at + 2] = z0 + (z1 - z0) * from;
+      // A piece that ends on the corner ends on it exactly, so that rings stay closed.
+      segments[at + 3] = to === 1 ? x1 : x0 + (x1 - x0) * to;
+      segments[at + 4] = profile[j + 3];
+      segments[at + 5] = to === 1 ? z1 : z0 + (z1 - z0) * to;
+    }
+  });
   return segments;
 }
 
-// Which numbers stand on which terrain square: key -> indices of the points in
-// `positions` (x, y, z each).
-function squaresOf(positions, squareOf) {
-  const squares = new Map();
-  for (let i = 0; i < positions.length; i += 3) addTo(squares, squareOf(positions[i], positions[i + 2]), i / 3);
-  return squares;
-}
+const FLAT = new Float32Array([0, 0, 1, 0]); // an edge in one piece, at sea level
 
 /**
  * Turn an overlay's GeoJSON into numbers in the viewer's frame. `frame` is from
- * geo/projection.js and `squareOf(x, z)` names the terrain square under a point.
- * Features of a geometry the overlay's kind does not draw are left out.
+ * geo/projection.js. Features of a geometry the overlay's kind does not draw
+ * are left out.
  */
-export function buildOverlay(item, geojson, frame, squareOf) {
+export function buildOverlay(item, geojson, frame) {
   if (item.kind === 'point') {
     const features = geojson.features.filter((feature) => feature.geometry?.type === 'Point');
     const positions = new Float32Array(features.length * 3);
@@ -190,7 +247,7 @@ export function buildOverlay(item, geojson, frame, squareOf) {
       positions[i * 3] = x;
       positions[i * 3 + 2] = z;
     });
-    return { item, kind: 'point', positions, properties: features.map((feature) => feature.properties), squares: squaresOf(positions, squareOf) };
+    return { item, kind: 'point', positions, properties: features.map((feature) => feature.properties) };
   }
 
   const features = [];
@@ -215,7 +272,8 @@ export function buildOverlay(item, geojson, frame, squareOf) {
     );
     features.push({ properties, polygons: converted, box, size });
   }
-  const segments = outlineSegments(features.flatMap((feature) => feature.polygons.flat()));
+  const edges = ringEdges(features.flatMap((feature) => feature.polygons.flat()));
+  const profiles = Array.from({ length: edges.length / 4 }, () => FLAT);
   // One name per area, at the spot the build script picked for it. The larger
   // the area, the sooner its name is placed.
   const labels = !item.labels
@@ -228,28 +286,52 @@ export function buildOverlay(item, geojson, frame, squareOf) {
           const [x, z] = frame.lonLatToLocal(...feature.properties.at);
           return { text: feature.properties.name, position: [x, 0, z], feature: index };
         });
-  return { item, kind: 'area', features, segments, squares: squaresOf(segments, squareOf), labels };
+  return { item, kind: 'area', features, edges, profiles, segments: segmentsOf(edges, profiles), labels };
 }
 
 /**
  * Stand an overlay on the ground. `ground(x, z)` is the height there. With
- * `square`, only the numbers on that terrain square are moved. Returns whether
- * any height changed.
+ * `box` ([x, z, x, z]: the least and the greatest of each in the viewer's
+ * frame), only what reaches into the box is looked at: the ground has changed
+ * there and nowhere else. Returns whether anything moved. A point overlay's
+ * `positions` are changed in place; an area overlay gets new `segments`, as many
+ * pieces as it now takes to follow the ground.
  */
-export function settle(overlay, ground, square) {
-  const values = overlay.kind === 'point' ? overlay.positions : overlay.segments;
+export function settle(overlay, ground, box) {
   let changed = false;
-  const place = (index) => {
-    const at = index * 3;
-    const y = Math.fround(ground(values[at], values[at + 2]));
-    if (y !== values[at + 1]) {
-      values[at + 1] = y;
+  if (overlay.kind === 'point') {
+    const { positions } = overlay;
+    for (let at = 0; at < positions.length; at += 3) {
+      const x = positions[at];
+      const z = positions[at + 2];
+      if (box && (x < box[0] || x > box[2] || z < box[1] || z > box[3])) continue;
+      const y = Math.fround(ground(x, z));
+      if (y === positions[at + 1]) continue;
+      positions[at + 1] = y;
       changed = true;
     }
-  };
-  if (square === undefined) for (let i = 0; i < values.length / 3; i++) place(i);
-  else for (const index of overlay.squares.get(square) ?? []) place(index);
-  for (const label of overlay.labels ?? []) {
+    return changed;
+  }
+
+  const { edges, profiles } = overlay;
+  for (let i = 0; i < profiles.length; i++) {
+    const at = i * 4;
+    if (
+      box &&
+      (Math.max(edges[at], edges[at + 2]) < box[0] ||
+        Math.min(edges[at], edges[at + 2]) > box[2] ||
+        Math.max(edges[at + 1], edges[at + 3]) < box[1] ||
+        Math.min(edges[at + 1], edges[at + 3]) > box[3])
+    ) {
+      continue;
+    }
+    const profile = profileOf(edges, i, ground);
+    if (same(profile, profiles[i])) continue;
+    profiles[i] = profile;
+    changed = true;
+  }
+  if (changed) overlay.segments = segmentsOf(edges, profiles);
+  for (const label of overlay.labels) {
     const y = ground(label.position[0], label.position[2]);
     if (y !== label.position[1]) {
       // A new array, so that whoever holds the old one sees that it moved.
@@ -324,7 +406,7 @@ async function fetchJson(url) {
  * Loads overlays as they are asked for, each once. `base` is the URL of the
  * overlays folder, ending in a slash. `load` fetches a URL's JSON.
  */
-export function createOverlayLoader({ base, frame, squareOf, load = fetchJson, now = () => performance.now() }) {
+export function createOverlayLoader({ base, frame, load = fetchJson, now = () => performance.now() }) {
   const loading = new Map(); // id -> promise of the overlay
   const timings = {}; // id -> milliseconds spent fetching (and parsing) and building
 
@@ -336,7 +418,7 @@ export function createOverlayLoader({ base, frame, squareOf, load = fetchJson, n
         const started = now();
         const promise = load(`${base}${id}.geojson`).then((geojson) => {
           const fetched = now();
-          const overlay = buildOverlay(item, geojson, frame, squareOf);
+          const overlay = buildOverlay(item, geojson, frame);
           timings[id] = { fetch: fetched - started, build: now() - fetched };
           return overlay;
         });

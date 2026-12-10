@@ -1,46 +1,52 @@
-// Wiring for the overlays, their names and the popup: loads an overlay when it
-// is switched on, stands it on the ground, hands it to the scene and to the
-// interface, and answers what lies under a point of the screen.
-import './overlays.css';
-import { OVERLAYS, areasAt, createOverlayLoader, drawnAt, nearestPoint, overlayById, overlaySources, pointRadius, pointRim, popupContent, settle } from './data/overlays.js';
-import { groundHit } from './geo/screen.js';
-import { distanceToZoom } from './geo/view.js';
+// Wiring for the overlays and their names: loads an overlay when it is switched
+// on, stands it on the ground, hands it to the scene and to the interface, and
+// answers which of its dots and areas lie under a point of the screen.
+import { OVERLAYS, areasAt, createOverlayLoader, drawnAt, nearestPoint, overlaySources, pointRadius, pointRim, settle } from './data/overlays.js';
+import { hiddenBehind, toScreen } from './geo/screen.js';
+import { distanceToZoom, metresPerPixel } from './geo/view.js';
 import { createOverlayScene, liftAt } from './scene/overlays.js';
-import { createProjector } from './scene/projector.js';
 import { connectLabels } from './ui/labels.js';
-import { connectOverlayPanel } from './ui/overlays.js';
-import { connectPopup } from './ui/popup.js';
 
 const CLICK_SLACK = 4; // pixels around a dot that still count as a click on it
+const DEPTH_SLACK = 2; // metres a dot may be behind what the pointer is on and still be clicked
+
+// A name is hidden when what is seen at its spot stands in front of the spot by
+// more than this on the map: 50 m, or from far away the length of 12 pixels
+// there. So a building on the spot or beside it hides nothing, and a hill or a
+// row of houses between the camera and the spot does.
+const NAME_SLACK = 50;
+const NAME_SLACK_PIXELS = 12;
+const NAME_DELAY = 150; // milliseconds from a frame to the look at which names are hidden
+const NAME_SCALE = 4; // the picture of depths that is looked at is this many times smaller than the view
 
 /**
  * `base` is the URL of the overlays folder, ending in a slash. `terrain` is
- * from data/terrain.js. `elements` are the page elements for the { panel,
- * labels, popup }. Adds to the state:
+ * from data/terrain.js, `projector` from scene/projector.js, `depths` from
+ * scene/picking.js, and `labels` is the page element that holds the names.
+ * Adds to the state:
  *
  *   overlays       ids of the overlays that are switched on
  *   overlayErrors  { id: message } for those that could not be loaded
  *   labels         the names to show (see ui/labels.js)
- *   selection      what the popup shows, or null (see ui/popup.js)
  *
  * Returns:
  *   terrainChanged(kx, ky)   call when a terrain square's heights change
- *   pick(x, y, options)      what lies under a pixel
- *   describe(found, solid)   the popup's sections for a pick
+ *   pick(x, y, solid)        the dot and the areas under a pixel
  *   sources()                the credits for the overlays that are on
  *   get(id)                  an overlay's numbers, while it is on
+ *   mark(position)           ring a spot on the ground, or none with null
+ *   stats()                  what is drawn and what it cost, for measuring
  */
-export function connectOverlays({ state, scene, camera, frame, terrain, base, beforeDraw, invalidate, elements }) {
-  state.set({ overlays: [], overlayErrors: {}, labels: [], selection: null });
+export function connectOverlays({ state, scene, projector, frame, terrain, base, beforeDraw, invalidate, depths, labels: labelsElement }) {
+  state.set({ overlays: [], overlayErrors: {}, labels: [] });
 
   const { tiling } = terrain;
   const ground = (x, z) => terrain.heightAt(...frame.toUtm(x, z));
-  const squareOf = (x, z) => tiling.key(...tiling.squareAt(...frame.toUtm(x, z)));
-  const loader = createOverlayLoader({ base, frame, squareOf });
+  const loader = createOverlayLoader({ base, frame });
   const drawing = createOverlayScene({ scene });
-  const projector = createProjector({ camera, state });
 
   const shown = new Map(); // id -> the loaded overlay, for those that are on
+  const order = []; // ids in the order they were first switched on
   const zoomOf = ({ camera: view, viewport }) => distanceToZoom(view.distance, view.lat, viewport.height);
 
   function listLabels() {
@@ -77,68 +83,111 @@ export function connectOverlays({ state, scene, camera, frame, terrain, base, be
       const { [id]: gone, ...rest } = overlayErrors;
       state.set({ overlayErrors: rest });
     }
+    // What is shown of an overlay goes with it.
     if (selection?.overlays.includes(id)) state.set({ selection: null });
   }
 
   let asked = [];
-  let seen = { camera: null, viewport: null, selection: null };
+  let seen = { camera: null, viewport: null };
   const follow = (next) => {
     if (next.camera !== seen.camera || next.viewport !== seen.viewport) {
       drawing.setView({ zoom: zoomOf(next), distance: next.camera.distance, height: next.viewport.height });
     }
-    if (next.selection !== seen.selection) invalidate(); // the popup is placed as a frame is drawn
     seen = next;
     if (next.overlays === asked) return;
     const before = asked;
     asked = next.overlays;
     for (const id of before) if (!asked.includes(id)) switchOff(id);
-    for (const id of asked) if (!before.includes(id)) switchOn(id);
+    for (const id of asked) {
+      if (!order.includes(id)) order.push(id);
+      if (!before.includes(id)) switchOn(id);
+    }
   };
   follow(state.get());
   state.subscribe(follow);
 
-  connectOverlayPanel(elements.panel, state);
-  const labels = connectLabels(elements.labels, state);
-  const popup = connectPopup(elements.popup, state);
-  beforeDraw(() => {
+  // --- The ground changes under them as terrain tiles come and go --------------
+
+  const changed = new Map(); // square -> its box in the viewer's frame, since the last frame
+  function resettle() {
+    let names = false;
+    for (const box of changed.values()) {
+      for (const [id, overlay] of shown) {
+        if (!settle(overlay, ground, box)) continue;
+        drawing.moved(id);
+        names ||= Boolean(overlay.labels?.length);
+      }
+    }
+    changed.clear();
+    if (names) listLabels();
+  }
+
+  // --- Names, and which of them something stands in front of -------------------
+
+  const labels = connectLabels(labelsElement, state);
+  const at = [0, 0, 0];
+  let timer = 0;
+  let looks = 0;
+
+  function lookForHidden() {
+    timer = 0;
+    const current = state.get();
+    if (!current.labels.length) return;
+    const started = performance.now();
     const view = projector.view();
-    labels.update(view);
-    popup.update(view);
+    const eye = projector.eye();
+    const depthAt = depths(NAME_SCALE);
+    const hidden = new Set();
+    for (const { key, position } of current.labels) {
+      if (!toScreen(view.matrix, view.width, view.height, ...position, at)) continue;
+      const slack = Math.max(NAME_SLACK, NAME_SLACK_PIXELS * metresPerPixel(at[2], view.height));
+      if (hiddenBehind(eye, position, at[2], depthAt(at[0], at[1]), slack)) hidden.add(key);
+    }
+    // Showing and hiding names changes the page, not the picture: no frame is drawn for it.
+    if (labels.hide(hidden)) labels.update(view);
+    looks++;
+    labels.cost.look = performance.now() - started;
+  }
+
+  beforeDraw(() => {
+    if (changed.size) resettle();
+    labels.update(projector.view());
+    // The names are placed with every frame; which are hidden is looked at a
+    // moment after it, and so once more when the view has come to rest.
+    if (state.get().labels.length) timer ||= setTimeout(lookForHidden, NAME_DELAY);
   });
 
   return {
     terrainChanged(kx, ky) {
-      const square = tiling.key(kx, ky);
-      let names = false;
-      for (const [id, overlay] of shown) {
-        if (!settle(overlay, ground, square)) continue;
-        drawing.moved(id);
-        names ||= Boolean(overlay.labels?.length);
-      }
-      if (names) listLabels();
+      const [west, south, east, north] = tiling.bounds(kx, ky);
+      const [x0, z1] = frame.toLocal(west, south);
+      const [x1, z0] = frame.toLocal(east, north);
+      changed.set(tiling.key(kx, ky), [x0, z0, x1, z1]);
+      if (shown.size) invalidate();
     },
 
     /**
-     * What lies under the pixel x, y:
-     *   point   the nearest dot there, { id, index, properties, position, depth }, or null
-     *   areas   the areas that hold the ground there, [{ id, index, properties }],
-     *           in the order of the panel
-     *   ground  where the line of sight meets the ground, { point, distance }, or null
-     * Dots further away than `maxDepth` metres are passed over: give the depth
-     * of something solid under the pointer to let it hide the dots behind it.
+     * The overlays' features under the pixel x, y:
+     *   point  the nearest dot there, { id, index, properties, position, depth }, or null
+     *   areas  the areas that hold `place`, [{ id, index, properties }]: the one
+     *          switched on last comes first
+     * `depth` is how many metres in front of the camera the solid thing under
+     * the pixel is, the ground included, and `place` where that is, [x, y, z]
+     * or null (see scene/picking.js). A dot behind it is passed over.
      */
-    pick(x, y, { maxDepth = Infinity } = {}) {
+    pick(x, y, { depth = Infinity, place = null } = {}) {
       const current = state.get();
       const zoom = zoomOf(current);
       const { distance } = current.camera;
       const view = projector.view();
       const lift = liftAt('point', { zoom, distance, height: current.viewport.height });
-      const { origin, direction, far } = projector.ray(x, y);
-      const hit = groundHit(origin, direction, ground, { far });
 
-      // A dot's radius on the screen falls with its depth, as it is drawn.
+      // A dot's radius on the screen falls with its depth, as it is drawn. It
+      // stands its own radius above the ground, so the ground it stands on is
+      // behind it by about as much.
       const radius = pointRadius(zoom) + pointRim(zoom);
-      const reach = (depth) => (radius * distance) / depth + CLICK_SLACK;
+      const reach = (far) => (radius * distance) / far + CLICK_SLACK;
+      const maxDepth = depth + lift + DEPTH_SLACK;
       let point = null;
       const areas = [];
       for (const [id, overlay] of shown) {
@@ -146,31 +195,15 @@ export function connectOverlays({ state, scene, camera, frame, terrain, base, be
           if (!drawnAt(overlay.item, zoom)) continue;
           const nearest = nearestPoint(overlay, view, x, y, reach, { lift, maxDepth });
           if (!nearest || point?.pixels <= nearest.pixels) continue;
-          const at = nearest.index * 3;
-          const position = [overlay.positions[at], overlay.positions[at + 1], overlay.positions[at + 2]];
+          const from = nearest.index * 3;
+          const position = [overlay.positions[from], overlay.positions[from + 1], overlay.positions[from + 2]];
           point = { id, properties: overlay.properties[nearest.index], position, ...nearest };
-        } else if (hit) {
-          for (const index of areasAt(overlay, hit.point[0], hit.point[2])) areas.push({ id, index, properties: overlay.features[index].properties });
+        } else if (place) {
+          for (const index of areasAt(overlay, place[0], place[2])) areas.push({ id, index, properties: overlay.features[index].properties });
         }
       }
-      const order = (area) => OVERLAYS.indexOf(overlayById(area.id));
-      areas.sort((a, b) => order(a) - order(b));
-      return { point, areas, ground: hit };
-    },
-
-    /**
-     * The selection for a pick, or null if there is nothing to show: the dot,
-     * or failing that `solid` (the sections for whatever else is under the
-     * pointer, a building say), and below it the areas.
-     */
-    describe(found, solid = []) {
-      const sections = found.point ? [popupContent(overlayById(found.point.id), found.point.properties)] : [...solid];
-      for (const area of found.areas) sections.push(popupContent(overlayById(area.id), area.properties, sections.length > 0));
-      const anchor = found.ground?.point ?? found.point?.position;
-      if (!sections.length || !anchor) return null;
-      // `overlays` is whose features it shows: it closes when one is switched off.
-      const overlays = [...(found.point ? [found.point.id] : []), ...found.areas.map((area) => area.id)];
-      return { anchor, sections, overlays };
+      areas.sort((a, b) => order.indexOf(b.id) - order.indexOf(a.id));
+      return { point, areas };
     },
 
     sources: () => overlaySources(state.get().overlays),
@@ -178,7 +211,11 @@ export function connectOverlays({ state, scene, camera, frame, terrain, base, be
     /** The loaded overlay with this id (see data/overlays.js), if it is on. */
     get: (id) => shown.get(id),
 
-    /** For measuring: time spent loading each overlay and placing labels. */
-    timings: { load: loader.timings, labels: labels.cost },
+    mark(position) {
+      drawing.mark(position);
+      invalidate();
+    },
+
+    stats: () => ({ ...drawing.count(), load: loader.timings, labels: labels.cost, looks }),
   };
 }
