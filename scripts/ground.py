@@ -1,8 +1,8 @@
-"""Shared by the data scripts: the height of the ground the three.js viewer draws.
+"""Shared by the data scripts: the height of the ground the viewer draws.
 
 Reads the height grids that scripts/build_heights.py wrote to public/data/terrain/,
 through the manifest's "terrain" entry, and looks heights up the way the viewer does
-(src/next/geo/grid.js): between the four samples around a point. Anything that has to
+(src/geo/grid.js): between the four samples around a point. Anything that has to
 stand on the drawn ground takes its level from here.
 """
 

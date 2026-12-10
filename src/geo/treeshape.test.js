@@ -204,7 +204,7 @@ describe('writeTree', () => {
 // Tree 21781 of the real table stands alone and is lopsided. Read with Python,
 // its lowest ring reaches 6.6 m east, 0.6 m north, 6.55 m west and 7.1 m south.
 describe('a real tree', () => {
-  const folder = new URL('../../../public/data/trees/', import.meta.url);
+  const folder = new URL('../../public/data/trees/', import.meta.url);
   const file = readFileSync(new URL('trees.bin', folder));
   const table = parseTrees(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), JSON.parse(readFileSync(new URL('index.json', folder), 'utf8')));
 

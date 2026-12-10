@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { distanceForHeight, distanceToZoom, formatHash, metresPerPixel, parseHash, screenPoint, viewRange, wrapBearing, zoomToDistance } from './view.js';
 
 describe('zoom and distance', () => {
-  test('a zoom is the metres per pixel MapLibre draws at', () => {
+  test('a zoom is the metres per pixel a web map draws at', () => {
     // At zoom 15.3 and 55.6632 degrees north: 40075016.686 m * cos(lat) / (512 * 2^15.3)
     const distance = zoomToDistance(15.3, 55.6632, 800);
     expect(metresPerPixel(distance, 800)).toBeCloseTo(1.0944, 4);
@@ -24,12 +24,13 @@ describe('zoom and distance', () => {
 });
 
 describe('framing', () => {
-  // Where MapLibre 6 put points around the centre of #15.5/55.6790/12.5770/30/60
-  // in a window of 1440 x 900, read from map.project() in the legacy viewer.
+  // Where the viewer that wrote the old links put points around the centre of
+  // #15.5/55.6790/12.5770/30/60 in a window of 1440 x 900, measured in it
+  // before it was replaced.
   // Offsets are metres east and north, as 1 / 111320 of a degree of latitude.
   const viewport = { width: 1440, height: 900 };
   const view = { distance: zoomToDistance(15.5, 55.679, 900), pitch: 60, bearing: 30 };
-  const legacy = [
+  const before = [
     [[0, 0], [720, 450]],
     [[300, 0], [967.7, 379.2]],
     [[-300, 0], [416.0, 533.8]],
@@ -37,23 +38,23 @@ describe('framing', () => {
     [[0, -300], [910.8, 616.6]],
   ];
 
-  test.each(legacy)('the point %j m from the centre is where the legacy viewer shows it', (offset, [x, y]) => {
+  test.each(before)('the point %j m from the centre is where an old link showed it', (offset, [x, y]) => {
     const [px, py] = screenPoint(view, viewport, offset);
-    // Within four pixels of 900: MapLibre's points lie on its terrain, a few
+    // Within four pixels of 900: the measured points lay on the terrain, a few
     // metres above or below the centre, and the offsets are not exact metres.
     expect(Math.abs(px - x)).toBeLessThan(4);
     expect(Math.abs(py - y)).toBeLessThan(4);
   });
 
-  test('the area in view is the legacy viewer\'s within a few percent', () => {
+  test('the area in view is that of an old link within a few percent', () => {
     // The quadrilateral between the four points, by the shoelace formula.
     const area = (corners) => Math.abs(corners.reduce((sum, [x, y], k) => {
       const [nx, ny] = corners[(k + 1) % corners.length];
       return sum + x * ny - nx * y;
     }, 0)) / 2;
     const order = [1, 3, 2, 4];
-    const ours = area(order.map((k) => screenPoint(view, viewport, legacy[k][0])));
-    const theirs = area(order.map((k) => legacy[k][1]));
+    const ours = area(order.map((k) => screenPoint(view, viewport, before[k][0])));
+    const theirs = area(order.map((k) => before[k][1]));
     expect(Math.abs(ours / theirs - 1)).toBeLessThan(0.02);
   });
 
@@ -74,7 +75,7 @@ describe('wrapBearing', () => {
 });
 
 describe('the URL hash', () => {
-  test('reads what MapLibre writes', () => {
+  test('reads an old link', () => {
     expect(parseHash('#15.3/55.6632/12.5743/-17/60')).toEqual({ zoom: 15.3, lat: 55.6632, lon: 12.5743, bearing: -17, pitch: 60 });
     expect(parseHash('#12/55.68/12.57')).toEqual({ zoom: 12, lat: 55.68, lon: 12.57, bearing: 0, pitch: 0 });
     expect(parseHash('#12/55.68/12.57/30')).toEqual({ zoom: 12, lat: 55.68, lon: 12.57, bearing: 30, pitch: 0 });
@@ -84,7 +85,7 @@ describe('the URL hash', () => {
     expect(parseHash(hash)).toBeNull();
   });
 
-  test('writes what MapLibre writes', () => {
+  test('writes it as old links are written', () => {
     expect(formatHash({ zoom: 15.3, lat: 55.6632, lon: 12.5743, bearing: -17, pitch: 60 })).toBe('#15.3/55.6632/12.5743/-17/60');
     expect(formatHash({ zoom: 15.2999, lat: 55.66320004, lon: 12.57429996, bearing: -17.04, pitch: 59.6 })).toBe('#15.3/55.6632/12.5743/-17/60');
     expect(formatHash({ zoom: 12, lat: 55.68, lon: 12.57, bearing: 0, pitch: 0 })).toBe('#12/55.68/12.57');

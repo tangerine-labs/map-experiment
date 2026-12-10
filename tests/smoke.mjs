@@ -28,9 +28,9 @@ import path from 'node:path';
 // npx puts the package's folder first on the PATH; the script itself is outside it.
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.PATH.split(path.delimiter)[0], '..', 'playwright'));
-const { screenPoint } = await import('../src/next/geo/view.js');
+const { screenPoint } = await import('../src/geo/view.js');
 
-const PAGE = '/next.html';
+const PAGE = '/';
 const MAX_CALLS = 300; // draw calls in a frame, the shadow map's included
 const MAX_TRIANGLES = 4e6; // in a frame that does not draw the shadow map again
 const MAX_OVERLAY_TRIANGLES = 2e5; // of those, the outlines of every overlay together
@@ -46,7 +46,7 @@ const VIEWS = {
   suburb: '#16/55.6450/12.4750/20/55',
   city: '#11.6/55.6761/12.5683/0/35',
 };
-const START = '#15.3/55.6632/12.5743/-17/60'; // a link from before, as the old viewer wrote it
+const START = '#15.3/55.6632/12.5743/-17/60'; // a link from before the viewer was rewritten: zoom, latitude, longitude, bearing, pitch
 
 const AREAS = ['districts', 'neighbourhoods', 'committees', 'voting', 'localplans'];
 const POINTS = ['bins', 'bikeracks', 'lights', 'chargers', 'signals', 'toilets', 'playgrounds', 'dogs', 'waterpoints', 'monuments', 'recycling'];
@@ -170,6 +170,14 @@ check(
 await page.waitForTimeout(400);
 check((await page.evaluate(() => location.hash)) === START, `and is written back unchanged (${await page.evaluate(() => location.hash)})`);
 await shot('start');
+const zoomed = await page.evaluate(() => {
+  const before = window.app.state.get().camera.distance;
+  document.querySelector('#zoom button').click();
+  const closer = window.app.state.get().camera.distance;
+  document.querySelector('#zoom button + button').click();
+  return [before, closer, window.app.state.get().camera.distance];
+});
+check(Math.abs(zoomed[1] / zoomed[0] - 0.5) < 1e-6 && Math.abs(zoomed[2] / zoomed[0] - 1) < 1e-6, 'the zoom buttons halve and double the distance');
 await page.evaluate(() => {
   location.hash = '#13/55.68/12.57';
 });

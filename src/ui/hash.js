@@ -1,5 +1,5 @@
-// Keeps the view in the URL, in the legacy viewer's format, so that a link
-// opens the same view in either.
+// Keeps the view in the URL as "#zoom/latitude/longitude/bearing/pitch", the
+// format the viewer has always written, so that old links go on working.
 import { distanceToZoom, formatHash, parseHash, zoomToDistance } from '../geo/view.js';
 
 const WRITE_DELAY = 200; // milliseconds after the view last changed

@@ -1,70 +1,79 @@
 # Copenhagen 3D
 
-A web viewer of Copenhagen where every building is extruded to a height measured from the national
-lidar survey (Danmarks Højdemodel), on a vector basemap. Buildings can be coloured by height,
-construction year, preservation value, road noise or green roofs, and clicking one shows its
-details. From zoom 15, roofs take their shape from the lidar surface. The ground follows the same
-survey's terrain model, so the city's hills, ramparts and cuttings are there.
+A web viewer of Copenhagen drawn with [three.js](https://threejs.org) alone: no map library and
+nothing fetched from another server. Every building stands at a height measured from the national
+lidar survey (Danmarks Højdemodel), on ground that follows the same survey's terrain model, so the
+city's hills, ramparts and cuttings are there. The map on the ground is our own drawing of
+OpenStreetMap, and the municipality's trees are drawn as trees, each with its measured crown. A sun
+lights it all and casts shadows.
 
-On top of that, some of Copenhagen Municipality's open map layers can be switched on:
-districts, neighbourhoods and local plans, and city inventory such as trees, street lights, bike
-racks and public toilets.
+Buildings can be coloured by height, construction year, preservation value, road noise, green
+roofs, roof treatment, or the wall and roof material of the building register. A click on a
+building, a tree or anything else that is drawn shows its details.
+
+On top of that, some of Copenhagen Municipality's open map layers can be switched on: districts,
+neighbourhoods and local plans as outlines that follow the ground, with their names, and city
+inventory such as street lights, bike racks and public toilets as dots.
 
 ```sh
 npm install
 npm run dev      # http://localhost:5173
 ```
 
-The built tiles are in the repository, so the viewer runs without any of the data steps below.
-
-## The three.js viewer
-
-A second viewer is being built at `/next.html`, drawn with [three.js](https://threejs.org) alone:
-no map library and no basemap from elsewhere. So far it shows the ground with its map drawn on it,
-the buildings and the municipality's trees, lit by a sun that casts shadows. It reads and writes
-the same URL hash as the viewer above, and frames it the same, so a link opens the same view in
-either. A click on a building or a tree shows its details.
-
-Every building is real triangles with one material, whether its shape comes from the city model or
-from its footprint and the lidar's roof levels. Nothing is drawn on a building that is not in the
-data: no windows and no facade patterns. From far away a building is a plain block (2 km tiles);
-within 1 to 2.2 km of the point looked at it has its real shape (500 m tiles), and each detail tile
-takes over its part of the coarse tile. The colour modes, the legend and the details of a clicked
-building are those of the viewer above, plus the wall and roof material from the building register,
-which also sets how each surface takes the light: glass and metal mirror the sky, brick, wood and
-thatch are matte.
-
-The municipal overlays can be switched on in it: boundaries and plans as outlines that follow the
-ground, with their names, and city inventory as dots. A click shows the same details as in the
-viewer above. Each overlay's file is fetched when it is first switched on. The areas are not
-tinted, and municipal trees are not in the list: they are to be drawn as trees.
-
-It works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle of the
-area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true north
-here; the compass and the bearing in the URL are true, and the geometry is left on the grid.
-
-| Folder | Holds |
-| --- | --- |
-| `src/next/app.js` | Wiring only |
-| `src/next/overlays.js` | Wiring for the overlays, their names and the popup |
-| `src/next/state.js` | The one store that the scene and the interface share |
-| `src/next/geo/` | Projection, tile grid, zoom, framing and URL hash, the shape of a tree, the sky's colours and the box the shadows cover: pure functions, with tests |
-| `src/next/modes.js`, `materials.js` | Colour modes and building materials: data and pure functions, with tests |
-| `src/next/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles and the table of trees; height lookup; the tile store they share |
-| `src/next/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, picking. Touches no page element but its canvas |
-| `src/next/ui/` | Attribution, layer switches, compass, scale, URL hash, colour menu and legend, building and tree details. Never imports three |
+The built data is in the repository (`public/`), so the viewer runs without any of the data steps
+below.
 
 ```sh
+npm run build    # the site, to dist/
+npm run preview  # serves dist/
 npm test         # unit tests
 npm run dev      # then, in another terminal, the viewer in a real browser:
-npx --yes --package playwright node tests/smoke.mjs
+npm run test:smoke
 ```
 
-The second command needs Chrome on the machine and nothing installed in the project. It checks
-that the ground, the buildings and the trees are drawn within the budget of 300 draw calls and
-4 million triangles a frame, that the view is framed as the viewer above frames it, that buildings
-and trees are hovered and clicked, that the trees can be switched off, that buildings are
-recoloured, that nothing is drawn while nothing changes, and that no request leaves the server.
+`test:smoke` needs Chrome on the machine and nothing installed in the project; it takes the
+address of another server as an argument (`npm run test:smoke -- http://localhost:4173`). It
+checks that the ground, the buildings and the trees are drawn within the budget of 300 draw calls
+and 4 million triangles a frame; that a link written before the viewer was rewritten opens the
+view it always did; that buildings, trees, dots and areas are hovered and clicked, and that a
+building inside an area is shown before the area; that every overlay switches on and off and the
+areas' names show; that buildings are recoloured; that nothing is drawn while nothing changes, with
+everything switched on; that the browser's console stays free of errors; and that no request
+leaves the server.
+
+## How it is put together
+
+The viewer works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle
+of the area: x is east, y is up and z is south. Grid north is about 3 degrees clockwise of true
+north here; the compass and the bearing in the URL are true, and the geometry is left on the grid.
+The URL hash is `#zoom/latitude/longitude/bearing/pitch`, with the zoom levels of web maps.
+
+| Module | Holds |
+| --- | --- |
+| `src/app.js` | Wiring only |
+| `src/overlays.js` | Wiring for the overlays: loading, drawing, their names, and what is under a point |
+| `src/select.js` | The one answer to what is under the pointer, and what a click selects |
+| `src/state.js` | The one store that the scene and the interface share |
+| `src/geo/` | Projection, tile grid, zoom, framing and URL hash, points on the screen, the shape of a tree, the sky's colours and the box the shadows cover: pure functions, with tests |
+| `src/modes.js`, `src/materials.js` | Colour modes and building materials: data and pure functions, with tests |
+| `src/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles, the table of trees and the overlays; height lookup; the tile store they share. Pure, with tests |
+| `src/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, overlays, picking |
+| `src/ui/` | The panel's colour menu, legend and overlay switches, the details of what was clicked, the areas' names, compass, zoom buttons, scale, URL hash and credits |
+
+The layering rule: `ui/` never imports three, and `scene/` touches no page element but its canvas.
+The two talk only through `state.js`: the interface writes what the user asked for, the scene
+draws it. `geo/`, `data/` and `modes.js` know neither and are plain functions under unit test.
+A frame is drawn only when something has changed; an idle page draws nothing. All materials are
+three.js's own; there are no hand-written shaders, no workers and no post-processing, and no
+images or fonts but the data generated here.
+
+**Buildings.** Every building is real triangles with one material, whether its shape comes from
+the city model or from its footprint and the lidar's roof levels. Nothing is drawn on a building
+that is not in the data: no windows and no facade patterns. From far away a building is a plain
+block (2 km tiles); within 1 to 2.2 km of the point looked at it has its real shape (500 m tiles),
+and each detail tile takes over its part of the coarse tile. The wall and roof material from the
+building register is a colour mode, and also sets how each surface takes the light: glass and
+metal mirror the sky; brick, wood and thatch are matte.
 
 **Ground.** The map on the ground is our own drawing of OpenStreetMap's land use, water, roads,
 railways and paths (`public/data/ground/`): flat colours, no labels and no buildings. The whole
@@ -73,7 +82,7 @@ the point looked at, each square kilometre of terrain comes with its own image a
 fetched and dropped together with its heights. Beyond the map area the ground is a blurred copy
 of the image's edge.
 
-**Light.** The sky is a dome coloured by a few numbers (`src/next/geo/light.js`): haze at the
+**Light.** The sky is a dome coloured by a few numbers (`src/geo/light.js`): haze at the
 horizon, blue overhead, a glow towards the sun, which stands 42 degrees up in the south-west.
 The sun's colour and strength are worked out from the sky's, so that a level matte surface in
 the sun shows its own colour: a flat roof is within 17 of 255 of its swatch in the legend in any
@@ -107,19 +116,39 @@ trunk; the trunk's thickness; and the leaf and bark colours, which go by genus. 
 the lidar does not show are drawn as newly planted ones, from the register alone. A click on a
 tree shows what the register says of it, and its measured height and crown width.
 
+**Overlays.** Each overlay is one GeoJSON file (`public/overlays/`), fetched when it is first
+switched on. An area is drawn as its outline, a line of constant width on the screen lifted a
+little off the ground. The line bends where the ground does: the ground is sampled every 4 m along
+each edge and a point is kept where leaving it out would put the line more than 0.25 m off, so
+with all the areas on there are about 65,000 pieces, 130,000 triangles. The areas are not tinted.
+A dot is one point, larger from close up. An area's name stands at the middle of its roomiest
+part, and is hidden when a hill or a building is in front of that place; that is found from the
+depths of a small picture drawn off screen a moment after the view comes to rest, not from a frame
+on the screen.
+
+**What is under the pointer** is asked once (`src/select.js`). The scene draws the one pixel
+under it with each building and tree in a colour of its own, and reads back which it is and how
+far away. Dots and areas are then looked for at that place on the ground, and none that lies
+behind what was hit counts. A dot comes first, then the building or tree, then the areas, the
+one switched on last first; all of them are shown in the one details panel.
+
 ## Data
+
+Everything the viewer shows is open data with a stated licence, and all of it is served from
+this repository: the page makes no request to any other server.
 
 | Part | Source | Licence |
 | --- | --- | --- |
-| Building heights | Computed here from Danmarks Højdemodel (surface model minus terrain model, 1 m grid), via Datafordeler | CC BY 4.0 |
+| Building heights and roof levels | Computed here from Danmarks Højdemodel (surface model minus terrain model, on 1 m and 0.4 m grids), via Datafordeler | CC BY 4.0 |
 | Ground elevation | Danmarks Højdemodel terrain model, via Datafordeler | CC BY 4.0 |
-| Construction year, use, floors | BBR, the Danish building register, via Datafordeler | CC BY 4.0 |
+| Construction year, use, floors, wall and roof material | BBR, the Danish building register, via Datafordeler | CC BY 4.0 |
 | Preservation value, green roofs | Copenhagen Municipality's open map layers, via its WFS ([catalogue](https://www.opendata.dk/city-of-copenhagen)) | CC BY 4.0 |
 | Road noise | Same | CC0 1.0 |
-| Overlays: boundaries, local plans, city inventory | Same | CC BY 4.0 (public toilets and street lights: CC0 1.0) |
+| Trees: place, species, planting year | The municipality's tree register, same WFS | CC BY 4.0 |
+| Tree heights and crowns | Computed here from Danmarks Højdemodel (0.4 m surface) | CC BY 4.0 |
+| Overlays: boundaries, local plans, city inventory | The municipality's open map layers, same WFS | CC BY 4.0 (public toilets and street lights: CC0 1.0) |
 | Whole buildings inside Copenhagen Municipality, close up | The municipality's 3D city model from 2011 ([catalogue](https://www.opendata.dk/city-of-copenhagen/kobenhavn-3d-bymodel)) | CC BY 4.0 |
-| Building footprints; the map drawn on the ground in the three.js viewer | OpenStreetMap | ODbL |
-| Basemap | [OpenFreeMap](https://openfreemap.org) vector tiles of OpenStreetMap data | ODbL |
+| Building footprints; the map drawn on the ground | OpenStreetMap | ODbL |
 
 The area is a 14 x 15 km box around Copenhagen Municipality, including Frederiksberg and the edges
 of the neighbouring municipalities: about 118,000 buildings.
@@ -143,7 +172,7 @@ How the numbers are made:
   also serves layers that are not in the catalogue at all (its own footprints with addresses,
   solar potential, lidar-detected trees, surface temperature, the 2024 municipal plan, school
   districts, benches); those are left out.
-- **Whole buildings from the city model.** From zoom 15, 43,337 buildings (37% of all, most of
+- **Whole buildings from the city model.** Close up, 43,337 buildings (37% of all, most of
   those inside Copenhagen Municipality) are drawn from the municipality's 3D model: its real
   walls and sloped roofs, as triangle meshes. "Roof treatment" in the colour menu shows which.
   - The model dates from 2011 and has no building ids. Each face is given to a footprint, and
@@ -154,8 +183,8 @@ How the numbers are made:
     drawn some metres inside the model's outline; a wall that hangs from no roof goes to
     the footprint within 1.5 m of it.
   - Heights are taken above each building's own ground level, from the model's bottom
-    faces, and the building is stood on the terrain, which is level under it (see Ground).
-  - Zoomed out, and for hover and click, these buildings still use the footprint as a block.
+    faces, and the building is stood on the drawn ground, which is level under it (see Ground).
+  - From far away these buildings are blocks on their footprints like the rest.
 - **Roof shapes of all other buildings** come from the lidar surface, drawn as up to six
   stacked levels above the eaves (the lidar's 15th percentile), each at least 1.5 m tall.
   The lidar says well how much roof lies above each height but poorly where the edges are,
@@ -166,14 +195,14 @@ How the numbers are made:
   where it runs within 1.5 m of it, and smoothed.
 - A building that reads as ground level in the lidar but has a floor count is drawn at 3.2 m per
   floor and marked as estimated. This applies to a handful of buildings newer than the survey.
-- **Ground** is the terrain model at about 5 m per pixel, in metres above sea level, drawn at true
-  scale (`TERRAIN_EXAGGERATION` in `src/main.js` makes it taller). It runs from sea level to
-  about 50 m, at the northern edge of the map area in Gladsaxe. Three things are changed from the survey:
+- **Ground** is the terrain model on a 4 m grid, in metres above sea level, drawn at true scale.
+  It runs from sea level to about 50 m, at the northern edge of the map area in Gladsaxe. The
+  height grids in `public/data/terrain/` are the one statement of where the ground is: the viewer
+  draws them, and the buildings and trees are stood on heights read back from them. Three things
+  are changed from the survey:
   - The ground under each building, and in a courtyard it encloses, is levelled to the median
-    height there. The viewer stands every shape on the ground under its own centre, so on a slope
-    a roof part would otherwise sit higher or lower than the walls it belongs to: before
-    levelling, 4,900 buildings had a roof part more than 0.5 m off. About 180 still do, mostly
-    buildings whose centre lies outside their own outline.
+    height there. A building's walls and roof are drawn from one ground level, so on a slope its
+    foot would otherwise hang in the air on one side and sink into the hill on the other.
   - Ground more than 8 m below sea level is raised to that. These are excavations that were open
     on the day of the survey and have since been built on.
   - The terrain continues 2 km beyond the map area and is eased down to sea level over the outer
@@ -192,10 +221,16 @@ DATAFORDELER_API_KEY=...
 ```
 
 ```sh
-npm run data:fetch   # OSM footprints, BBR records and the municipal layers and city model (1 GB) -> data/raw
-npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; the first run downloads
-                     # about 9 GB of elevation data and keeps 0.8 GB of it in data/raw/dhm
+npm run data:fetch   # OSM footprints and ground features, BBR records, the municipal layers and
+                     # the city model (1 GB) -> data/raw
+npm run data:build   # everything in public/; the first run downloads about 9 GB of elevation data
+                     # and keeps 0.8 GB of it in data/raw/dhm, later runs read that
+npm run data:check   # the building tiles against the data they were built from
 ```
+
+`data/` is not in the repository. `MAP_DATA_DIR` points the scripts at a data folder kept
+elsewhere. `data:build` runs the build scripts in the order of the table, each reading what the
+ones before it wrote.
 
 | Script | Does |
 | --- | --- |
@@ -206,12 +241,11 @@ npm run data:build   # lidar heights, roof shapes, tiles, terrain and overlays; 
 | `scripts/build_buildings.py` | Measures heights from the elevation model, joins BBR and the municipal building layers, writes `data/derived/buildings.parquet` |
 | `scripts/build_roofs.py` | Cuts roof parts out of the 0.4 m surface, writes `data/derived/roofs.parquet` |
 | `scripts/build_roof_shapes.py` | Tidies the roof parts using the footprints, writes `data/derived/roof_shapes.parquet` and `roof_methods.parquet` |
-| `scripts/build_mesh.py` | Picks the buildings to draw from the city model and writes their meshes to `public/tiles/mesh/` |
-| `scripts/build_tiles.py` | Writes vector tiles to `public/tiles/`: buildings for zooms 11 to 14, roof parts for zoom 15; the viewer overzooms from there |
-| `scripts/build_terrain.py` | Downloads the terrain model at 2 m, levels the ground under the buildings and writes elevation tiles for zooms 10 to 14 to `public/tiles/terrain/` |
-| `scripts/build_heights.py` | Writes the same terrain, levelled under the buildings on its own grid, as height grids in UTM for the three.js viewer: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and the terrain's entry in `public/data/manifest.json` |
-| `scripts/build_building_tiles.py` | Writes every building as triangles for the three.js viewer, standing on the ground of those height grids: binary glTF tiles with a list of their buildings in `public/data/buildings/`, and the buildings' entry in the manifest |
-| `scripts/check_building_tiles.py` | Checks those tiles against the data they were built from (`--validator` also runs the Khronos glTF validator) |
-| `scripts/build_trees.py` | Measures every tree of the municipal register in the 0.4 m lidar surface, stands it on the ground of those height grids and writes `data/derived/trees.parquet`, the table `public/data/trees/trees.bin` with its description `index.json`, and the trees' entry in `manifest.json` |
-| `scripts/build_overlays.py` | Writes the overlays: tiles for municipal trees to `public/tiles/`, GeoJSON for boundaries, plans and inventory to `public/overlays/` |
-| `scripts/build_ground.py` | Draws OpenStreetMap's land use, water, roads and paths as flat-coloured images for the three.js viewer to lay on the terrain: one per square kilometre at 1 m per pixel and the whole area at 8 m in `public/data/ground/`, and the ground's entry in the manifest |
+| `scripts/build_mesh.py` | Decides which buildings are drawn from the city model, writes `data/derived/mesh_buildings.parquet` |
+| `scripts/build_heights.py` | Downloads the terrain model at 2 m, levels the ground under the buildings and writes it as height grids in UTM: 1 km tiles at 4 m and the whole area at 40 m in `public/data/terrain/`, and the terrain's entry in `public/data/manifest.json` |
+| `scripts/build_building_tiles.py` | Writes every building as triangles, standing on the ground of those height grids: binary glTF tiles with a list of their buildings in `public/data/buildings/`, and the buildings' entry in the manifest |
+| `scripts/build_trees.py` | Measures every tree of the municipal register in the 0.4 m lidar surface, stands it on the ground of those height grids and writes `data/derived/trees.parquet`, the table `public/data/trees/trees.bin` with its description `index.json`, and the trees' entry in the manifest |
+| `scripts/build_overlays.py` | Writes the overlays as GeoJSON for boundaries, plans and inventory to `public/overlays/` |
+| `scripts/build_ground.py` | Draws OpenStreetMap's land use, water, roads and paths as flat-coloured images to lay on the terrain: one per square kilometre at 1 m per pixel and the whole area at 8 m in `public/data/ground/`, and the ground's entry in the manifest |
+| `scripts/check_building_tiles.py` | Checks the building tiles against the data they were built from (`--validator` also runs the Khronos glTF validator) |
+| `scripts/common.py`, `terrain.py`, `ground.py`, `manifest.py`, `glb.py` | Shared: the map area and paths; the terrain as one raster and its levelling; the height of the drawn ground at a point; reading and writing the manifest; reading and writing binary glTF |

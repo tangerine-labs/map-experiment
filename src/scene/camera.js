@@ -8,7 +8,7 @@ import { distanceForHeight, FOV, viewRange, wrapBearing } from '../geo/view.js';
 
 const MIN_DISTANCE = 20; // metres
 const MAX_DISTANCE = 30000; // the whole area fits in view from about 22 km
-const MAX_PITCH = 80; // degrees from straight down, as in the legacy viewer
+const MAX_PITCH = 80; // degrees from straight down
 // Straight down, the controls can no longer tell which way is up on the screen.
 // Stopping a hair short of it keeps the bearing.
 const MIN_PITCH = 0.05;
@@ -105,8 +105,8 @@ export function createCamera({ canvas, frame, area, heightAt, state, invalidate 
   let viewport = null;
   state.subscribe((next) => {
     if (next.viewport !== viewport) {
-      // A window of another height shows the same ground at the same scale, as
-      // the legacy viewer does, so the hash stays what it was.
+      // A window of another height shows the same ground at the same scale, so
+      // the hash stays what it was.
       const before = viewport.height;
       viewport = next.viewport;
       resize(viewport);

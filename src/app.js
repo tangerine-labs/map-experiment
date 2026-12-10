@@ -27,6 +27,7 @@ import { cameraFromHash, connectHash } from './ui/hash.js';
 import { connectModes } from './ui/modes.js';
 import { connectOverlayPanel } from './ui/overlays.js';
 import { connectScale } from './ui/scale.js';
+import { connectZoom } from './ui/zoom.js';
 
 const DATA = `${import.meta.env.BASE_URL}data/`;
 const OVERLAYS = `${import.meta.env.BASE_URL}overlays/`;
@@ -210,6 +211,7 @@ async function start() {
   state.subscribe(credit);
   credit(state.get());
   connectCompass(document.getElementById('compass'), state);
+  connectZoom(document.getElementById('zoom'), state);
   connectScale(document.getElementById('scale'), state);
   connectHash(state);
   connectModes(document.getElementById('mode'), document.getElementById('legend'), state);

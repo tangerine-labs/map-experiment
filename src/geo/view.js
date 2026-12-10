@@ -1,11 +1,16 @@
-// The camera's view as numbers: the legacy viewer's zoom and URL hash, and how
-// far the camera needs to see. Pure maths.
+// The camera's view as numbers: the zoom and the URL hash, and how far the
+// camera needs to see. Pure maths.
+//
+// A zoom is the one web maps use, because the links written before this viewer
+// drew its own map carry it: at zoom 0 the equator is 512 pixels long, each
+// level doubles that, and a place at latitude `lat` is drawn larger by
+// 1 / cos(lat).
 
-/** Vertical field of view in degrees. MapLibre's default, so that zooms match. */
+/** Vertical field of view in degrees: the eye is 1.5 screen heights from the screen, as it was when the old links were written. */
 export const FOV = 36.87;
 
-const EQUATOR = 40075016.686; // metres around the Web Mercator world
-const TILE = 512; // MapLibre's pixels across the world at zoom 0
+const EQUATOR = 40075016.686; // metres around the earth
+const TILE = 512; // pixels around the equator at zoom 0
 const RAD = Math.PI / 180;
 
 // Distance from the eye to the screen, in pixels.
@@ -17,7 +22,7 @@ export function metresPerPixel(distance, viewportHeight) {
 }
 
 /**
- * Distance in metres from the camera to the point it looks at, for a MapLibre zoom.
+ * Distance in metres from the camera to the point it looks at, for a zoom.
  * A zoom fixes metres per pixel, so the distance depends on the viewport's height.
  */
 export function zoomToDistance(zoom, lat, viewportHeight) {
@@ -37,8 +42,8 @@ export function distanceForHeight(distance, oldHeight, newHeight) {
  * Where on the screen a point shows, as [x, y] in pixels from the top left.
  * `view` is { distance, pitch, bearing } as in the state, `viewport` is
  * { width, height } and `offset` is [east, north, up] in metres from the point
- * looked at, which shows at the centre. This is the framing of the legacy
- * viewer: the same hash puts the same ground on the same pixels.
+ * looked at, which shows at the centre. This is the framing old links
+ * were written for: the same hash puts the same ground on the same pixels.
  */
 export function screenPoint({ distance, pitch, bearing }, { width, height }, [east, north, up = 0]) {
   const b = bearing * RAD;
@@ -57,7 +62,7 @@ export function wrapBearing(degrees) {
 }
 
 /**
- * Read a hash in MapLibre's format, "#zoom/lat/lon/bearing/pitch" with the last
+ * Read a hash, "#zoom/lat/lon/bearing/pitch" with the last
  * two left out when zero. Returns { zoom, lat, lon, bearing, pitch } or null.
  */
 export function parseHash(hash) {
@@ -68,7 +73,7 @@ export function parseHash(hash) {
   return { zoom, lat, lon, bearing, pitch };
 }
 
-/** Write a hash the way MapLibre does, rounding included. */
+/** Write a hash the way old links are written, rounding included. */
 export function formatHash({ zoom, lat, lon, bearing, pitch }) {
   const z = Math.round(zoom * 100) / 100;
   // Enough decimals to place the centre within half a pixel.

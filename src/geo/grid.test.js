@@ -127,7 +127,7 @@ describe('the ground images', () => {
 
   // The manifest in the repository: the images are on the terrain tiles' kilometre grid.
   test('the real images cover the squares of the real terrain', () => {
-    const manifest = JSON.parse(readFileSync(new URL('../../../public/data/manifest.json', import.meta.url), 'utf8'));
+    const manifest = JSON.parse(readFileSync(new URL('../../public/data/manifest.json', import.meta.url), 'utf8'));
     const real = createImageTiling(manifest.ground);
     const tiling = createTiling(manifest.terrain);
     expect(real.size).toBe(manifest.terrain.tiles.size);

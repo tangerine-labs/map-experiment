@@ -1,11 +1,11 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "rasterio>=1.4", "numpy", "pandas", "pyarrow", "mapbox-vector-tile>=2.1", "pillow>=10"]
+# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "rasterio>=1.4", "numpy", "pandas", "pyarrow"]
 # ///
-"""Write the ground as height grids in UTM for the three.js viewer.
+"""Write the ground as height grids in UTM for the viewer.
 
 Inputs:
-  The 4 m terrain mosaic of scripts/build_terrain.py, from the DHM terrain model
+  The 4 m terrain mosaic of scripts/terrain.py, from the DHM terrain model
   cached in data/raw/dhm/ (fetched on the first run; needs DATAFORDELER_API_KEY).
   data/derived/buildings.parquet  footprints (scripts/build_buildings.py)
 
@@ -24,8 +24,7 @@ row and column being the first of the tile beyond, so neighbours meet without a 
 Tiles that are sea level throughout are not written.
 
 The ground under each building, and in a courtyard it encloses, is levelled to the
-median height there, as in the Terrain-RGB tiles but on this grid (level_buildings in
-build_terrain.py). These files are the one statement of where the ground is: the
+median height there (level_buildings in terrain.py). These files are the one statement of where the ground is: the
 viewer draws them, and scripts/build_building_tiles.py reads each building's ground
 level back from them (scripts/ground.py), so a wall ends where the ground is drawn.
 
@@ -37,7 +36,7 @@ import shutil
 import numpy as np
 
 from build_buildings import TILE
-from build_terrain import EAST, NORTH, RES, SOUTH, WEST, level_buildings, mosaic
+from terrain import EAST, NORTH, RES, SOUTH, WEST, level_buildings, mosaic
 from common import ROOT
 from manifest import write_entry
 

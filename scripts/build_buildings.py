@@ -66,7 +66,8 @@ def relation_polygon(members):
 
 def load_footprints() -> gpd.GeoDataFrame:
     seen, rows = set(), []
-    for path in sorted((RAW / "osm").glob("*.json")):
+    # Only the footprints: the folder also holds what the ground image is drawn from.
+    for path in sorted((RAW / "osm").glob("buildings_*.json")):
         for element in json.loads(path.read_bytes())["elements"]:
             osm_id = f"{element['type'][0]}{element['id']}"
             tags = element.get("tags", {})
@@ -208,7 +209,7 @@ def load_bbr() -> gpd.GeoDataFrame:
             "year": year.where((year > 1000) & (year <= pd.Timestamp.now().year)),
             "use": pd.to_numeric(records["byg021BygningensAnvendelse"], errors="coerce"),
             "floors": pd.to_numeric(records["byg054AntalEtager"], errors="coerce"),
-            # Material codes of the outer walls and the roof covering (scripts/build_colours.py).
+            # Material codes of the outer walls and the roof covering (BBR fields byg032 and byg033).
             "wall": pd.to_numeric(records["byg032YdervaeggensMateriale"], errors="coerce"),
             "roofing": pd.to_numeric(records["byg033Tagdaekningsmateriale"], errors="coerce"),
             "bbr_area": pd.to_numeric(records["byg041BebyggetAreal"], errors="coerce").fillna(0),

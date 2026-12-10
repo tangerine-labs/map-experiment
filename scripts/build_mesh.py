@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "numpy", "pandas", "pyarrow", "pillow>=10"]
+# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "numpy", "pandas", "pyarrow"]
 # ///
-"""Turn the municipality's 3D city model into whole-building meshes for the viewer.
+"""Decide which buildings are drawn from the municipality's 3D city model.
 
 The city model has every building's real roof and wall faces, but it dates from 2011,
 covers only Copenhagen Municipality and does not say which building a face belongs to.
@@ -15,57 +15,33 @@ the model still agrees with the newer lidar survey there:
 
 Every other building keeps its extruded footprint and lidar roof.
 
-Heights in a mesh are above the building's own ground, taken from the model's bottom
-faces. The viewer lifts each building onto its terrain, where the ground under a
-building is level; that level is read from the terrain tiles and stored with the mesh.
+Heights in the model are taken above the building's own ground, from the model's
+bottom faces. scripts/build_building_tiles.py uses model_faces and
+heights_above_ground from here to write the meshes, and stands each building on the
+drawn ground.
 
 Inputs:
   data/raw/citymodel/faces.npz    (scripts/fetch_citymodel.py)
   data/derived/buildings.parquet  (scripts/build_buildings.py)
-  public/tiles/terrain/           (scripts/build_terrain.py)
 
-Outputs:
-  public/tiles/mesh/15/{x}/{y}.bin     the meshes, cut by map tile (format below)
-  public/tiles/mesh/metadata.json      which tiles exist
+Output:
   data/derived/mesh_buildings.parquet  one row per footprint with model faces: the
                                        numbers behind the decision, and `agrees`
-
-A mesh tile holds the buildings whose centre is in it:
-  bytes 0-3    "CPHM"
-  bytes 4-7    length of the JSON header, uint32
-  then         the JSON header, padded with spaces to a multiple of 4 bytes:
-               vertices and triangles (counts), wide (true if indices are uint32),
-               ids (building ids, as in the building tiles), and one list per value
-               used for colouring (h, year, save, listed, green, db; null if unknown),
-               and g, the height of the terrain under each building in metres
-  then         vertices: int16 x, y, z and uint16 building (an index into ids).
-               x and y are in units of 1/EXTENT of the tile from its north-west
-               corner, y southwards; z is centimetres above ground.
-  then         triangles: three vertex indices each, uint16 or uint32
+                                       (read by scripts/check_building_tiles.py)
 
 Run with:  uv run scripts/build_mesh.py
 """
 
-import json
-import shutil
-
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import pyproj
 import shapely
-from PIL import Image
 
-from common import DERIVED, RAW, ROOT
+from common import DERIVED, RAW
 
-TILES = ROOT / "public" / "tiles"
-WORLD = 20037508.342789244  # half the width of the Web Mercator world, metres
 MIN_COVER = 0.8  # share of the footprint the model's roof faces must cover
 MAX_DIFFERENCE = 1.5  # metres between the model's and the lidar's roof heights
 NEAR = 1.5  # metres; a face this close to a footprint can belong to it
-ZOOM = 15
-EXTENT = 16384  # units across a tile: about 4 cm on the ground
-COLOUR_VALUES = {"h": "h", "year": "year", "save": "save", "listed": "listed", "green": "green", "db": "noise"}
 
 
 def weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> float:
@@ -160,35 +136,6 @@ def hanging_from_roof(wall: np.ndarray, roof: np.ndarray, roof_owner: np.ndarray
     return owner_of_face[face]
 
 
-def terrain_level(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """The height of the viewer's terrain at Web Mercator points, in metres; 0 outside it."""
-    folder = TILES / "terrain"
-    meta = json.loads((folder / "metadata.json").read_text())
-    zoom, pixels = meta["maxzoom"], meta["tileSize"]
-    column = (x + WORLD) / (2 * WORLD) * 2**zoom * pixels
-    row = (WORLD - y) / (2 * WORLD) * 2**zoom * pixels
-    tile = pd.DataFrame({"x": (column // pixels).astype(int), "y": (row // pixels).astype(int)})
-    level = np.zeros(len(x))
-    for (tx, ty), points in tile.groupby(["x", "y"]).indices.items():
-        path = folder / str(zoom) / str(tx) / f"{ty}.png"
-        if not path.exists():
-            continue
-        rgb = np.asarray(Image.open(path).convert("RGB")).astype(np.int64)
-        metres = -10000 + (rgb[:, :, 0] * 65536 + rgb[:, :, 1] * 256 + rgb[:, :, 2]) * 0.1  # Mapbox Terrain-RGB
-        level[points] = metres[row[points].astype(int) - ty * pixels, column[points].astype(int) - tx * pixels]
-    return level
-
-
-def write_tile(path, vertices: np.ndarray, triangles: np.ndarray, header: dict) -> int:
-    wide = len(vertices) > 65535
-    header = json.dumps({"vertices": len(vertices), "triangles": len(triangles), "wide": wide, **header}, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    data = b"CPHM" + np.uint32(len(header)).tobytes() + header + vertices.tobytes() + triangles.astype("<u4" if wide else "<u2").tobytes()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return len(data)
-
-
 def model_faces(buildings: gpd.GeoDataFrame, faces):
     """Give the model's faces to footprints and keep the buildings that agree with the lidar.
 
@@ -245,63 +192,8 @@ def heights_above_ground(triangles: np.ndarray, owner: np.ndarray, is_wall: np.n
 
 def main() -> None:
     buildings = gpd.read_parquet(DERIVED / "buildings.parquet")
-    footprints = buildings.geometry.values
-    check, triangles, owner, is_wall, ground = model_faces(buildings, np.load(RAW / "citymodel" / "faces.npz"))
+    check, *_ = model_faces(buildings, np.load(RAW / "citymodel" / "faces.npz"))
     check.to_parquet(DERIVED / "mesh_buildings.parquet")
-    accepted = check.index[check["agrees"]].values
-    z = heights_above_ground(triangles, owner, is_wall, ground)
-
-    # Into Web Mercator, then into units of the tile each building's centre is in.
-    to_mercator = pyproj.Transformer.from_crs(25832, 3857, always_xy=True)
-    x, y = to_mercator.transform(triangles[:, :, 0].ravel(), triangles[:, :, 1].ravel())
-    x, y = x.reshape(-1, 3), y.reshape(-1, 3)
-    centre = shapely.get_coordinates(shapely.centroid(footprints))
-    centre_x, centre_y = to_mercator.transform(centre[:, 0], centre[:, 1])
-    size = 2 * WORLD / 2**ZOOM
-    tile_x = np.floor((centre_x + WORLD) / size).astype(int)
-    tile_y = np.floor((WORLD - centre_y) / size).astype(int)
-    # The terrain is level under a building; a point that is surely inside gives that level.
-    within = shapely.get_coordinates(shapely.point_on_surface(footprints[accepted]))
-    terrain = np.zeros(len(buildings))
-    terrain[accepted] = terrain_level(*to_mercator.transform(within[:, 0], within[:, 1]))
-    qx = np.rint((x + WORLD - tile_x[owner][:, None] * size) / size * EXTENT)
-    qy = np.rint((WORLD - y - tile_y[owner][:, None] * size) / size * EXTENT)
-    if max(np.abs(qx).max(), np.abs(qy).max()) > 32767:
-        raise SystemExit("a building reaches further from its tile than the mesh format can hold")
-
-    out = TILES / "mesh"
-    if out.exists():
-        shutil.rmtree(out)
-    tile_key = tile_x[owner] * 100000 + tile_y[owner]
-    order = np.argsort(tile_key, kind="stable")
-    keys, starts = np.unique(tile_key[order], return_index=True)
-    tiles, size_total = [], 0
-    for key, start, end in zip(keys, starts, np.append(starts[1:], len(order))):
-        rows = order[start:end]
-        ids, local = np.unique(owner[rows], return_inverse=True)
-        corners = np.stack(
-            [qx[rows], qy[rows], np.rint(z[rows] * 100), np.repeat(local[:, None], 3, axis=1)], axis=2
-        ).reshape(-1, 4).astype(np.int32)
-        vertices, index = np.unique(corners, axis=0, return_inverse=True)
-        index = index.reshape(-1, 3)
-        # Drop triangles that collapsed to a line or a point when their corners were rounded.
-        index = index[(index[:, 0] != index[:, 1]) & (index[:, 1] != index[:, 2]) & (index[:, 0] != index[:, 2])]
-        packed = np.empty(len(vertices), dtype=[("x", "<i2"), ("y", "<i2"), ("z", "<i2"), ("b", "<u2")])
-        packed["x"], packed["y"], packed["z"], packed["b"] = vertices.T
-        values = {"ids": [int(i) for i in ids], "g": [round(float(v), 1) for v in terrain[ids]]}
-        rows_of = buildings.iloc[ids]
-        for name, column in COLOUR_VALUES.items():
-            series = rows_of[column]
-            if series.dtype == bool:
-                values[name] = [int(v) for v in series]
-            else:
-                values[name] = [None if pd.isna(v) else round(float(v), 1) for v in series]
-        tx, ty = int(key // 100000), int(key % 100000)
-        size_total += write_tile(out / str(ZOOM) / str(tx) / f"{ty}.bin", packed, index, values)
-        tiles.append([tx, ty])
-
-    (out / "metadata.json").write_text(json.dumps({"zoom": ZOOM, "extent": EXTENT, "buildings": len(accepted), "tiles": tiles}) + "\n")
-    print(f"wrote {len(tiles)} mesh tiles, {size_total / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

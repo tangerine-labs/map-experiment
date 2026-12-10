@@ -56,7 +56,7 @@ anticlockwise seen from outside, with two vertex attributes and nothing else.
 Vertices and triangles are sorted by building, so each building is one run of both.
 
 A .json has one list per column, each with one value per building (null if unknown):
-  id           the building's row in buildings.parquet, as in the old tiles
+  id           the building's row in buildings.parquet
   vertexStart, indexStart
                one entry more than there are buildings: building k has the vertices
                vertexStart[k] up to vertexStart[k + 1] and the indices (three per
@@ -447,7 +447,7 @@ def main() -> None:
             "_BUILDING": {"type": "uint16 VEC2", "components": ["the building's place in the tile's .json", "the kind of face"], "kinds": ["wall", "roof"]},
         },
         "columns": {
-            "id": "row in buildings.parquet, the id the old tiles use",
+            "id": "row in buildings.parquet",
             "vertexStart": "building k has vertices vertexStart[k] up to vertexStart[k + 1]",
             "indexStart": "building k has indices indexStart[k] up to indexStart[k + 1], three per triangle",
             "parts": "coarse only: buildings parts[k] up to parts[k + 1] are in detail tile k of the coarse tile, counted eastwards then northwards from its south-west corner",

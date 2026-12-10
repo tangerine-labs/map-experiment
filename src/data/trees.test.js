@@ -137,7 +137,7 @@ describe('loadTrees', () => {
 // with Python's struct module from the documented offsets ('<IIhHHB6H2b2bB3B3BBHHHHHBBH72B').
 // A rebuild from a newer register changes them.
 describe('the real table', () => {
-  const folder = new URL('../../../public/data/', import.meta.url);
+  const folder = new URL('../../public/data/', import.meta.url);
   const manifest = checkManifest(JSON.parse(readFileSync(new URL('manifest.json', folder), 'utf8')));
   const index = JSON.parse(readFileSync(new URL(manifest.trees.index, folder), 'utf8'));
   const file = readFileSync(new URL(manifest.trees.file, folder));

@@ -7,13 +7,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "vitest run",
+    "test:smoke": "npx --yes --package playwright node tests/smoke.mjs",
     "data:fetch": "uv run scripts/fetch_osm.py && uv run scripts/fetch_bbr.py && uv run scripts/fetch_kk.py && uv run scripts/fetch_citymodel.py",
-    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_heights.py && uv run scripts/build_terrain.py && uv run scripts/build_mesh.py && uv run scripts/build_tiles.py && uv run scripts/build_building_tiles.py && uv run scripts/build_trees.py && uv run scripts/build_overlays.py && uv run scripts/build_ground.py",
-    "test": "vitest run"
+    "data:build": "uv run scripts/build_buildings.py && uv run scripts/build_roofs.py && uv run scripts/build_roof_shapes.py && uv run scripts/build_mesh.py && uv run scripts/build_heights.py && uv run scripts/build_building_tiles.py && uv run scripts/build_trees.py && uv run scripts/build_overlays.py && uv run scripts/build_ground.py",
+    "data:check": "uv run scripts/check_building_tiles.py --validator"
   },
   "dependencies": {
-    "@maplibre/maplibre-gl-style-spec": "^27.2.0",
-    "maplibre-gl": "^6.21.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

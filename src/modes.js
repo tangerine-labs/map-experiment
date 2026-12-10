@@ -1,7 +1,6 @@
 // The ways buildings can be coloured, as data and pure functions: what a mode is
 // called, its legend, and the colour it gives a building's walls and roofs from
-// the building's properties. The modes, breaks, palettes and legend words are
-// those of the legacy viewer (src/main.js), plus "material".
+// the building's properties.
 //
 // Properties are a building's row in its tile's list (data/buildings.js): h,
 // year, save, listed, db, green, rm, wall, roofing; null where unknown.
@@ -29,7 +28,7 @@ export function rgb(hex) {
 
 /**
  * The colour at `value` on a ramp of [value, colour] stops: blended between the
- * stops on either side, channel by channel as the legacy viewer does, and the end
+ * stops on either side, channel by channel, and the end
  * colours beyond them.
  */
 export function ramp(stops, value) {

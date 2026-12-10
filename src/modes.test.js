@@ -22,7 +22,7 @@ describe('rgb and ramp', () => {
   });
 });
 
-describe('the modes of the legacy viewer', () => {
+describe('the modes', () => {
   test('are offered in its order, with its words, and material after them', () => {
     expect(MODE_LIST).toEqual([
       { id: 'plain', label: 'Nothing' },
