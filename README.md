@@ -183,7 +183,7 @@ this repository: the page makes no request to any other server.
 
 | Part | Source | Licence |
 | --- | --- | --- |
-| Building heights and roof levels | Computed here from Danmarks Højdemodel (surface model minus terrain model, on 1 m and 0.4 m grids), via Datafordeler | CC BY 4.0 |
+| Building heights and roof levels | Computed here from Danmarks Højdemodel (surface model minus terrain model, on 1 m and 0.4 m grids), via Datafordeler. Credited as "© Danmarks Meteorologiske Institut, Kort og Grunddata", here and wherever else the height model is used | CC BY 4.0 |
 | Ground elevation | Danmarks Højdemodel terrain model, via Datafordeler | CC BY 4.0 |
 | Construction year, use, floors, wall and roof material | BBR, the Danish building register, via Datafordeler | CC BY 4.0 |
 | Preservation value, green roofs | Copenhagen Municipality's open map layers, via its WFS ([catalogue](https://www.opendata.dk/city-of-copenhagen)) | CC BY 4.0 |

@@ -11,9 +11,9 @@ const LICENCES = {
  * overlays that are switched on add theirs (data/overlays.js).
  */
 export const SOURCES = [
-  { text: 'Heights and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
+  // One line for everything measured from the height model, so that its owner is named once.
+  { text: 'Building heights, tree heights and crowns, and terrain from Danmarks Højdemodel, © Danmarks Meteorologiske Institut, Kort og Grunddata', licence: 'CC BY 4.0' },
   { text: 'Trees from the tree register of Københavns Kommune', licence: 'CC BY 4.0' },
-  { text: 'Tree heights and crowns computed from Danmarks Højdemodel, Klimadatastyrelsen', licence: 'CC BY 4.0' },
   { text: 'Building data from Bygnings- og Boligregistret (BBR)', licence: 'CC BY 4.0' },
   { text: 'Ground map and footprints © OpenStreetMap contributors', licence: 'ODbL' },
   { text: '3D city model, preservation values and green roofs © Københavns Kommune', licence: 'CC BY 4.0' },

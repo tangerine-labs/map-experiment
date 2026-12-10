@@ -384,7 +384,7 @@ SOURCES = [
     },
     {
         "what": "Height, crown radius, crown levels, lean and crown profile; ground height",
-        "source": "Danmarks Højdemodel, surface and terrain models at 0.4 m, Klimadatastyrelsen via Datafordeler; measured here",
+        "source": "Danmarks Højdemodel, surface and terrain models at 0.4 m, Danmarks Meteorologiske Institut, Kort og Grunddata, via Datafordeler; measured here",
         "licence": "CC BY 4.0",
     },
     {
