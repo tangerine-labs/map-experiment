@@ -258,6 +258,23 @@ body {
   color: #57606a;
 }
 
+#night {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #57606a;
+}
+
+#night label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
+#night input {
+  margin: 0;
+}
+
 #layers label {
   display: flex;
   gap: 6px;

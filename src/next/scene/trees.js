@@ -148,6 +148,7 @@ const SHAPES = {
  * tree drawn is drawn into `pickScene` too, in a colour that is its number
  * (TREE_MARK). Returns
  *
+ *   material            what every tree is drawn with: its colour multiplies theirs
  *   look(view, camera)  follow the state's camera `view`; `camera` is the three camera
  *   step()              call at the start of every frame: builds what is waiting
  *   show(on)            draw the trees or not
@@ -596,6 +597,8 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
   }
 
   return {
+    material,
+
     look(view, camera) {
       lookedAt = { view, camera };
       if (visible && moved(lookedAt)) choose();

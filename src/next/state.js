@@ -13,6 +13,7 @@
 //             where `properties` is null until the building's details have
 //             been read, or { kind: 'tree', id }
 //   trees     whether the trees are drawn
+//   night     whether it is night: the light of the scene, and the street lamps
 
 export function createStore(initial) {
   let state = initial;

@@ -3,6 +3,7 @@
 // and the interface never touches three.
 import './style.css';
 import { loadBuildings } from './data/buildings.js';
+import { loadLamps } from './data/lamps.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
 import { describeTree, loadTrees } from './data/trees.js';
@@ -11,6 +12,7 @@ import { viewRange } from './geo/view.js';
 import { DEFAULT_MODE } from './modes.js';
 import { createBuildingScene } from './scene/buildings.js';
 import { createCamera } from './scene/camera.js';
+import { createNight } from './scene/night.js';
 import { createPicking } from './scene/picking.js';
 import { createRenderer } from './scene/renderer.js';
 import { createSky } from './scene/sky.js';
@@ -23,6 +25,7 @@ import { connectCompass } from './ui/compass.js';
 import { cameraFromHash, connectHash } from './ui/hash.js';
 import { connectLayers } from './ui/layers.js';
 import { connectModes } from './ui/modes.js';
+import { connectNight, nightFromSearch } from './ui/night.js';
 import { connectScale } from './ui/scale.js';
 import { connectTree } from './ui/tree.js';
 
@@ -48,7 +51,7 @@ const buildingRadius = (distance) => (distance > 5000 ? 0 : Math.min(Math.max(di
 async function start() {
   const manifest = await loadManifest(DATA);
   const frame = createFrame(manifest.origin);
-  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null, trees: true });
+  const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selected: null, trees: true, night: nightFromSearch(location.search) });
 
   const { renderer, scene, pickScene, invalidate, beforeDraw, setCamera, frames, drawn } = createRenderer({
     canvas: document.getElementById('scene'),
@@ -170,6 +173,13 @@ async function start() {
   state.subscribe(follow);
   follow(state.get());
 
+  // Day or night, with the street lamps fetched the first time night falls.
+  const night = createNight({
+    scene, state, frame, sky, ground, terrain, camera, invalidate, beforeDraw,
+    trees: () => forest,
+    loadLamps: () => loadLamps(`${import.meta.env.BASE_URL}overlays/lights.geojson`),
+  });
+
   setCamera(camera);
 
   // The trees arrive after the ground is on screen.
@@ -189,6 +199,7 @@ async function start() {
 
   showAttribution(document.getElementById('attribution'));
   connectLayers(document.getElementById('layers'), state);
+  connectNight(document.getElementById('night'), state);
   connectCompass(document.getElementById('compass'), state);
   connectScale(document.getElementById('scale'), state);
   connectHash(state);
@@ -197,7 +208,7 @@ async function start() {
   connectTree(document.getElementById('tree'), state, (id) => treeTable && describeTree(treeTable, id));
 
   // Handy in the browser console.
-  window.app = { state, manifest, frame, terrain, ground, sky, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, info: renderer.info };
+  window.app = { state, manifest, frame, terrain, ground, sky, frames, buildings, city, picking, drawn, renderer, scene, camera, invalidate, night, info: renderer.info };
 }
 
 start().catch((error) => {
