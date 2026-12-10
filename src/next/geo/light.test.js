@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { HORIZON, shadowBox, shadowReach, skyColour, skyLight, sunDirection } from './light.js';
+import { HORIZON, PRESETS, lighting, shadowBox, shadowReach, skyColour, skyLight, sunDirection } from './light.js';
 
 describe('the sky', () => {
   const sun = sunDirection(42, 215);
@@ -127,5 +127,104 @@ describe('shadowBox', () => {
         expect(Math.abs(texels - Math.round(texels))).toBeLessThan(1e-6);
       }
     }
+  });
+});
+
+describe('the presets', () => {
+  const { day, night } = PRESETS;
+  const directions = [[0, 1, 0], sunDirection(0, 35), sunDirection(20, 120), sunDirection(42, 215), sunDirection(70, 300)];
+
+  test('have the same keys, so that one can stand in for the other', () => {
+    expect(Object.keys(night)).toEqual(Object.keys(day));
+    for (const preset of [day, night]) {
+      for (const key of ['horizon', 'zenith', 'glow', 'lit', 'street', 'ground', 'trees']) expect(preset[key]).toHaveLength(3);
+    }
+  });
+
+  test('the day is the light the legend is true in: a level surface shows its own colour, untinted', () => {
+    expect(day.lit).toEqual([1, 1, 1]);
+    expect(day.ground).toEqual([1, 1, 1]);
+    expect(day.groundContrast).toBe(0);
+    expect(day.trees).toEqual([1, 1, 1]);
+    expect(day.exposure).toBe(1);
+    expect(day.shadows).toBe(1);
+  });
+
+  test('the night sky is darker than the day sky everywhere, and darkest overhead', () => {
+    const { sun } = lighting(night);
+    for (const direction of directions) {
+      skyColour(direction, sun, night).forEach((value, k) => expect(value).toBeLessThan(skyColour(direction, lighting(day).sun, day)[k] / 4));
+    }
+    const overhead = skyColour([0, 1, 0], sun, night);
+    const low = skyColour(sunDirection(0, 35), sun, night);
+    overhead.forEach((value, k) => expect(value).toBeLessThan(low[k]));
+    low.forEach((value, k) => expect(value).toBeCloseTo(night.horizon[k]));
+  });
+
+  test('the night sky has no bright spot: no moon is drawn, and nothing glows where the light comes from', () => {
+    const { sun } = lighting(night);
+    expect(skyColour(sun, sun, night)).toEqual(skyColour([-sun[0], sun[1], -sun[2]], sun, night));
+  });
+
+  test('the night sky darkens evenly from the horizon up, with no step that would show as a band', () => {
+    const { sun } = lighting(night);
+    let last = skyColour(sunDirection(0, 0), sun, night);
+    for (let elevation = 1; elevation <= 90; elevation++) {
+      const next = skyColour(sunDirection(elevation, 0), sun, night);
+      next.forEach((value, k) => {
+        expect(value).toBeLessThanOrEqual(last[k]);
+        expect(last[k] - value).toBeLessThan(0.004);
+      });
+      last = next;
+    }
+  });
+
+  test("at night a level surface gets a fraction of the day's light, a little cooler, and no shadows", () => {
+    night.lit.forEach((value) => {
+      expect(value).toBeGreaterThan(0.1);
+      expect(value).toBeLessThan(0.4);
+    });
+    expect(night.lit[2]).toBeGreaterThan(night.lit[0]);
+    // Cool, but not so blue that a colour mode's hues are lost: red keeps three quarters of blue's light.
+    expect(night.lit[0] / night.lit[2]).toBeGreaterThan(0.75);
+    expect(night.shadows).toBe(0);
+  });
+
+  test('a mirror never shows the night sky brighter than a white surface in the open', () => {
+    night.horizon.forEach((value, k) => expect(value * night.skyStrength).toBeLessThanOrEqual(night.lit[k]));
+    night.street.forEach((value, k) => expect(value * night.skyStrength).toBeLessThanOrEqual(night.lit[k]));
+  });
+
+  test('the ground and the trees are darkened at night, never lightened', () => {
+    for (const key of ['ground', 'trees']) night[key].forEach((value) => expect(value).toBeLessThan(1));
+    expect(night.groundContrast).toBeGreaterThan(0);
+  });
+});
+
+describe('lighting', () => {
+  test.each(['day', 'night'])('by %s, sky, fill and sun together light a level surface as the preset says', (name) => {
+    const preset = PRESETS[name];
+    const { sun, sunColour, fill, fillColour, fromSky } = lighting(preset, 3);
+    const sky = skyLight(sun, 48, preset);
+    preset.lit.forEach((lit, k) => {
+      expect(fromSky[k]).toBeCloseTo(sky[k] * preset.skyStrength + (fillColour[k] / Math.PI) * fill[1]);
+      expect(fromSky[k] + (sunColour[k] / Math.PI) * sun[1]).toBeCloseTo(lit);
+      // The sun, or the moonlight, adds light: the sky alone gives less than the whole.
+      expect(sunColour[k]).toBeGreaterThan(0);
+    });
+  });
+
+  test('turns the sun with the grid, and puts the fill opposite it', () => {
+    const { sun, fill } = lighting(PRESETS.day, 3);
+    sun.forEach((value, k) => expect(value).toBeCloseTo(sunDirection(42, 212)[k]));
+    fill.forEach((value, k) => expect(value).toBeCloseTo(sunDirection(30, 32)[k]));
+  });
+
+  test("by day the sun is warm and the sky's light blue; the moonlight is much weaker than the sun", () => {
+    const day = lighting(PRESETS.day);
+    expect(day.sunColour[0]).toBeGreaterThan(day.sunColour[2]);
+    expect(day.fromSky[2]).toBeGreaterThan(day.fromSky[0]);
+    const night = lighting(PRESETS.night);
+    night.sunColour.forEach((value, k) => expect(value).toBeLessThan(day.sunColour[k] / 3));
   });
 });

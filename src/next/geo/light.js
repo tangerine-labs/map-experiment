@@ -1,4 +1,5 @@
-// Where the sun stands and what its shadow map has to cover. Pure maths.
+// Where the sun stands, what its shadow map has to cover, and the light of day
+// and of night as numbers. Pure maths.
 //
 // Coordinates are the viewer's: x east, y up, z south, in metres.
 
@@ -83,23 +84,93 @@ export function shadowBox({ sun, target, reach, mapSize, low, high }) {
 
 // --- The sky ------------------------------------------------------------------
 //
-// The sky is a few numbers, not a model of the air: pale haze at the horizon,
-// blue overhead, and a glow around the sun. Colours here are linear light, red,
-// green and blue, as they are meant to reach the screen.
+// The sky is a few numbers, not a model of the air: haze at the horizon, a
+// darker colour overhead, and by day a glow around the sun. Colours here are
+// linear light, red, green and blue, as they are meant to reach the screen.
+//
+// A preset is all the numbers of one light: the day's, or the night's. Both
+// have the same keys.
+//
+//   sun         where the one light that has a direction stands, in degrees above
+//               the horizon and clockwise from true north: the sun, or at night
+//               the moonlight. No moon is drawn.
+//   horizon     the sky at the horizon, which is also the colour of the haze
+//   zenith      the sky overhead
+//   rise        how soon above the horizon the sky turns to the zenith's colour:
+//               lower is sooner
+//   glow        added towards the sun, falling off over `glowWidth` degrees
+//   lit         the light on a level, matte surface from everything together, as
+//               the share of its own colour that it shows: 1 leaves the colour
+//               as it is
+//   skyStrength how much of the sky's light reaches a surface, and how bright
+//               the sky shows in a mirror, as a share of the sky that is drawn
+//   fill        the light from the sky opposite the sun: degrees above the
+//               horizon, and the share of its own colour that a surface squarely
+//               facing it shows
+//   street      what a mirror shows below the horizon: the ground, lit
+//   shadows     how dark the sun's shadows are, from 0 (none) to 1
+//   exposure    the tone mapping's exposure
+//   ground      what the ground's picture is multiplied by
+//   groundContrast  how much further the darker colours of the picture are
+//               darkened, from 0 (not at all): see scene/terrain.js
+//   trees       what the colours of leaves and bark are multiplied by
+//   dither      whether the sky is drawn with a fixed grain, which a gradient
+//               between two dark colours needs so as not to show as bands
+export const PRESETS = {
+  // An afternoon in early summer.
+  day: {
+    sun: { elevation: 42, azimuth: 215 },
+    horizon: [0.8, 0.85, 0.9],
+    zenith: [0.17, 0.27, 0.42],
+    rise: 1,
+    glow: [0.3, 0.27, 0.22],
+    glowWidth: 28,
+    lit: [1, 1, 1],
+    skyStrength: 0.65,
+    fill: { elevation: 30, strength: 0.18 },
+    street: [0.62, 0.6, 0.56],
+    shadows: 1,
+    exposure: 1,
+    ground: [1, 1, 1],
+    groundContrast: 0,
+    trees: [1, 1, 1],
+    dither: false,
+  },
+  // A clear night with the moon high in the south-east. Everything is a
+  // rendering choice; only the street lamps (scene/lamps.js) are data.
+  night: {
+    sun: { elevation: 55, azimuth: 140 },
+    horizon: [0.045, 0.058, 0.082],
+    zenith: [0.012, 0.017, 0.032],
+    rise: 0.7,
+    glow: [0, 0, 0],
+    glowWidth: 28,
+    lit: [0.21, 0.22, 0.25],
+    skyStrength: 3,
+    fill: { elevation: 30, strength: 0.04 },
+    street: [0.02, 0.022, 0.028],
+    shadows: 0,
+    exposure: 1,
+    ground: [0.145, 0.155, 0.18],
+    groundContrast: 1.6,
+    trees: [0.45, 0.4, 0.5],
+    dither: true,
+  },
+};
 
-/** The sky at the horizon, which is also the colour of the haze. */
-export const HORIZON = [0.8, 0.85, 0.9];
-const ZENITH = [0.17, 0.27, 0.42];
-const RISE = 1; // how soon above the horizon the sky turns blue: lower is sooner
-const GLOW = [0.3, 0.27, 0.22]; // added towards the sun,
-const GLOW_WIDTH = 28 * RAD; // falling off over this angle
+/** The day's sky at the horizon. */
+export const HORIZON = PRESETS.day.horizon;
 
-/** The sky's colour in a direction (a unit vector), with the sun at `sun`. Below the horizon it is the horizon's. */
-export function skyColour([x, y, z], sun) {
-  const blue = Math.max(y, 0) ** RISE;
+/**
+ * The sky's colour in a direction (a unit vector), with the sun at `sun`, for a
+ * preset. Below the horizon it is the horizon's.
+ */
+export function skyColour([x, y, z], sun, preset = PRESETS.day) {
+  const { horizon, zenith, rise, glow, glowWidth } = preset;
+  const blue = Math.max(y, 0) ** rise;
   const angle = Math.acos(Math.min(Math.max(x * sun[0] + y * sun[1] + z * sun[2], -1), 1));
-  const glow = Math.exp(-((angle / GLOW_WIDTH) ** 2));
-  return HORIZON.map((horizon, k) => horizon + (ZENITH[k] - horizon) * blue + GLOW[k] * glow);
+  const glowing = Math.exp(-((angle / (glowWidth * RAD)) ** 2));
+  return horizon.map((low, k) => low + (zenith[k] - low) * blue + glow[k] * glowing);
 }
 
 /**
@@ -107,7 +178,7 @@ export function skyColour([x, y, z], sun) {
  * colour that the surface shows: the sky's colour averaged over the directions
  * above the horizon, each weighted by how squarely its light falls.
  */
-export function skyLight(sun, steps = 48) {
+export function skyLight(sun, steps = 48, preset = PRESETS.day) {
   const total = [0, 0, 0];
   let weight = 0;
   for (let i = 0; i < steps; i++) {
@@ -116,7 +187,7 @@ export function skyLight(sun, steps = 48) {
     const height = Math.sin(elevation);
     for (let j = 0; j < steps * 2; j++) {
       const around = ((j + 0.5) / (steps * 2)) * 2 * Math.PI;
-      const colour = skyColour([flat * Math.cos(around), height, flat * Math.sin(around)], sun);
+      const colour = skyColour([flat * Math.cos(around), height, flat * Math.sin(around)], sun, preset);
       // A band of sky at this elevation is `flat` wide, and its light falls at `height`.
       const w = flat * height;
       for (let k = 0; k < 3; k++) total[k] += colour[k] * w;
@@ -124,4 +195,31 @@ export function skyLight(sun, steps = 48) {
     }
   }
   return total.map((value) => value / weight);
+}
+
+/**
+ * The lights of a preset, for a place where grid north lies `convergence`
+ * degrees clockwise of true north:
+ *
+ *   sun         unit vector towards the sun (or the moonlight)
+ *   sunColour   its colour, for a light of strength 1
+ *   fill        unit vector towards the light from the sky opposite the sun
+ *   fillColour  its colour, likewise
+ *   fromSky     what a level surface gets from the sky and the fill together
+ *
+ * A light of strength 1 shining squarely on a matte surface shows 1 / pi of the
+ * surface's colour. The sun gives a level surface what the others leave short
+ * of `lit`, so by day its colour is the warm complement of the sky's blue.
+ */
+export function lighting(preset, convergence = 0) {
+  const sun = sunDirection(preset.sun.elevation, preset.sun.azimuth - convergence);
+  const fill = sunDirection(preset.fill.elevation, preset.sun.azimuth - convergence + 180);
+  const fromSky = skyLight(sun, 48, preset).map((sky) => sky * preset.skyStrength + preset.fill.strength * fill[1]);
+  return {
+    sun,
+    sunColour: fromSky.map((others, k) => ((preset.lit[k] - others) * Math.PI) / sun[1]),
+    fill,
+    fillColour: [1, 1, 1].map((white) => white * preset.fill.strength * Math.PI),
+    fromSky,
+  };
 }
