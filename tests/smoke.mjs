@@ -137,6 +137,14 @@ for (const [name, hash] of Object.entries(VIEWS)) {
   const ground = await page.evaluate(() => ({ ...window.app.ground.count(), tiles: window.app.terrain.count().loaded }));
   check(ground.overview && ground.pictures === Math.min(ground.pictures, ground.tiles), `${name}: the ground is drawn with its picture (${ground.pictures} detailed pictures on ${ground.tiles} tiles)`);
   if (name !== 'city') check(ground.pictures > 0, `${name}: with detailed pictures near the camera`);
+  if (name === 'towers') check(ground.steps[2] > 0 && (ground.steps[1] ?? 0) + ground.steps[2] === ground.tiles, `${name}: ground far from the eye is drawn from every second sample (${ground.steps[2]} of ${ground.tiles} tiles)`);
+  if (name === 'suburb') {
+    // Close to the ground, the tiles under the eye are drawn in full again, and then nothing more is drawn.
+    await open('#17.6/55.6450/12.4750/20/50');
+    const close = await page.evaluate(() => window.app.ground.count().steps);
+    check(close[1] > 0, `seen from close by, the ground is drawn from every sample (${close[1]} tiles, ${close[2] ?? 0} further off from every second)`);
+    await open(hash);
+  }
   const bare = await measure();
   check(bare.shadows.shadows === bare.strength > 0 && !bare.plain.shadows, `${name}: shadows are ${bare.strength > 0 ? 'drawn when asked for, and not again' : 'not drawn from this far'}`);
   check(bare.plain.triangles > 50000, `${name}: ${bare.plain.calls} draw calls and ${bare.plain.triangles} triangles (${bare.shadows.calls} and ${bare.shadows.triangles} with the shadow map)`);

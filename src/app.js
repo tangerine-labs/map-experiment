@@ -146,6 +146,11 @@ async function start() {
     invalidate,
   });
   beforeDraw(update);
+  // Ground far from the eye is drawn from fewer of its samples: a few tiles a
+  // frame, and another frame while there are more to change.
+  beforeDraw(() => {
+    if (ground.refine(camera.position) > 0) invalidate();
+  });
 
   const picking = createPicking({ canvas: renderer.domElement, renderer, pickScene, camera, buildings: city, state, beforeDraw });
   const projector = createProjector({ camera, state });

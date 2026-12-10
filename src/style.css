@@ -484,6 +484,8 @@ body {
     left: 8px;
     width: auto;
     max-height: 45vh;
+    /* Here it can lie over the open panel, which must not show through it. */
+    background: #fff;
   }
 
   #attribution {

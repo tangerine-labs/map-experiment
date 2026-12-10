@@ -4,13 +4,17 @@
 // patch meets a coarse one. Beyond the last patch the ground goes on flat at
 // sea level, where the terrain data has been eased down to.
 //
+// A detailed tile far from the eye is drawn from every second sample
+// (sampleStep in geo/grid.js). Its skirt closes the cracks against a neighbour
+// drawn in full, and its picture and its light are the same.
+//
 // The ground image (scripts/build_ground.py) is draped on it: the picture of the
 // whole area on the coarse patches, and on each detailed tile its own picture at
 // a metre a pixel. A picture is placed by the ground it covers, so a tile whose
 // samples start 2 m in from the kilometre line starts 2 pixels into its picture.
-import { BufferAttribute, BufferGeometry, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { imageUv } from '../geo/grid.js';
+import { imageUv, sampleStep } from '../geo/grid.js';
 
 const LAND_COLOUR = '#ebe8e1'; // the picture's own colour for land, drawn until the picture is here
 const SKIRT = 20; // metres the skirt hangs down
@@ -53,23 +57,26 @@ function rimOf(n) {
 }
 
 /**
- * Geometry for n x n samples of `grid`, starting at `row`, `column`. The slope
- * at the rim is taken from the grid's samples beyond the window where it has
- * them, so patches cut from one grid are lit alike where they meet. `bounds` is
- * the ground covered by the picture that is drawn on it.
+ * Geometry for `samples` x `samples` samples of `grid`, starting at `row`,
+ * `column`, with a vertex at every `step`th of them. The slope at a vertex is
+ * taken from the samples next to it, also beyond the window where the grid has
+ * them, so patches cut from one grid are lit alike where they meet, and a patch
+ * is lit alike at any step. `bounds` is the ground covered by the picture that
+ * is drawn on it.
  */
-function patchGeometry(grid, frame, row, column, n, bounds) {
+function patchGeometry(grid, frame, row, column, samples, bounds, step = 1) {
   const { heights, columns, rows, spacing, unit } = grid;
+  const n = (samples - 1) / step + 1;
   const rim = rimOf(n);
   const position = new Float32Array((n * n + rim.length) * 3);
   const normal = new Float32Array(position.length);
   const uv = new Float32Array((n * n + rim.length) * 2);
   for (let r = 0; r < n; r++) {
-    const R = row + r;
+    const R = row + r * step;
     const north = Math.max(R - 1, 0);
     const south = Math.min(R + 1, rows - 1);
     for (let c = 0; c < n; c++) {
-      const C = column + c;
+      const C = column + c * step;
       const west = Math.max(C - 1, 0);
       const east = Math.min(C + 1, columns - 1);
       const [x, z] = frame.toLocal(grid.west + C * spacing, grid.north - R * spacing);
@@ -179,8 +186,12 @@ function dress(material, tint, contrast) {
  *   setOverview(pictures)      the picture of the whole area, { image, small }
  *   setTint(colour, contrast)  multiply the picture by `colour` ([red, green, blue]) and
  *                              darken its darker colours further (see dress above)
+ *   refine(eye, most)          draw each detailed tile as finely as its distance from
+ *                              `eye` (a Vector3) asks, at most `most` changes a call;
+ *                              returns how many are left to change
  *   onChange(listener)         call `listener(kx, ky)` when a square changes its shape
- *   count()                    how many pictures are drawn, for measuring
+ *   count()                    how many pictures are drawn and how many tiles at each
+ *                              step, for measuring
  */
 export function createTerrainScene({ scene, pickScene, frame, tiling, images, coarse, anisotropy = 1 }) {
   const size = images.size;
@@ -240,6 +251,19 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
   drawCoarse();
 
   let pictures = 0;
+  let eye = null; // where the view was last drawn from
+  const corner = new Vector3();
+
+  // The box a tile's ground is in, for how far it is from the eye.
+  function boxOf(kx, ky) {
+    const [w, s, e, n] = tiling.bounds(kx, ky);
+    const box = new Box3();
+    for (const [east, north] of [[w, n], [e, s]]) {
+      const [x, z] = frame.toLocal(east, north);
+      box.expandByPoint(corner.set(x, 0, z));
+    }
+    return box;
+  }
 
   function hide(kx, ky) {
     const square = squares.get(tiling.key(kx, ky));
@@ -266,10 +290,12 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
       // Without a picture of its own, a tile shows its part of the whole area's.
       const bounds = image ? images.bounds(kx * size, ky * size) : whole;
       const shared = square.plain ? beyond : material;
-      square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns, bounds), image ? groundMaterial(textureOf(image, anisotropy)) : shared);
+      const box = boxOf(kx, ky);
+      const step = eye ? sampleStep(box.distanceToPoint(eye)) : 1;
+      square.detail = new Mesh(patchGeometry(grid, frame, 0, 0, grid.columns, bounds, step), image ? groundMaterial(textureOf(image, anisotropy)) : shared);
       if (image) dress(square.detail.material, tint, contrast);
       square.detail.receiveShadow = true;
-      square.detail.userData.twin = new Mesh(square.detail.geometry, nothing);
+      Object.assign(square.detail.userData, { twin: new Mesh(square.detail.geometry, nothing), grid, bounds, box, step });
       if (image) pictures++;
       group.add(square.detail);
       pickScene.add(square.detail.userData.twin);
@@ -299,8 +325,31 @@ export function createTerrainScene({ scene, pickScene, frame, tiling, images, co
       for (const each of new Set([material, beyond, ...own])) dress(each, tint, contrast);
     },
 
+    refine(from, most = 2) {
+      eye = (eye ?? new Vector3()).copy(from);
+      let left = 0;
+      for (const { detail } of squares.values()) {
+        if (!detail) continue;
+        const { twin, grid, bounds, box, step } = detail.userData;
+        const wanted = sampleStep(box.distanceToPoint(eye), step);
+        if (wanted === step) continue;
+        if (most-- <= 0) {
+          left++;
+          continue;
+        }
+        detail.geometry.dispose();
+        detail.geometry = twin.geometry = patchGeometry(grid, frame, 0, 0, grid.columns, bounds, wanted);
+        detail.userData.step = wanted;
+      }
+      return left;
+    },
+
     onChange: (listener) => listeners.push(listener),
 
-    count: () => ({ pictures, overview: material.map !== null }),
+    count: () => {
+      const steps = {};
+      for (const { detail } of squares.values()) if (detail) steps[detail.userData.step] = (steps[detail.userData.step] ?? 0) + 1;
+      return { pictures, overview: material.map !== null, steps };
+    },
   };
 }

@@ -88,7 +88,10 @@ metal mirror the sky; brick, wood and thatch are matte.
 railways and paths (`public/data/ground/`): flat colours, no labels and no buildings. The whole
 area is one image at 8 m per pixel, which is there in the first frame; within 1.2 to 2.2 km of
 the point looked at, each square kilometre of terrain comes with its own image at 1 m per pixel,
-fetched and dropped together with its heights. Beyond the map area the ground is a blurred copy
+fetched and dropped together with its heights. A tile more than 1.2 km from the eye is drawn
+from every second of its height samples, which is a quarter of its triangles: the ground between
+the samples kept is then off by under 0.65 m at 99 in 100 places, where a pixel is 0.9 m of
+ground or more. Beyond the map area the ground is a blurred copy
 of the image's edge.
 
 **Light.** The sky is a dome coloured by a few numbers (`src/geo/light.js`): haze at the

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { createImageTiling, createTiling, heightIn, imageUv } from './grid.js';
+import { FAR_STEP, createImageTiling, createTiling, heightIn, imageUv, sampleStep } from './grid.js';
 
 // A small version of the real layout: 3 x 2 km, tiles of 5 x 5 samples at 250 m,
 // samples half a pixel in from the kilometre lines.
@@ -41,6 +41,27 @@ describe('heightIn', () => {
     expect(heightIn(grid, 102, 200.1)).toBeNull();
     expect(heightIn(grid, 102, 195.9)).toBeNull();
     expect(heightIn(grid, NaN, 198)).toBeNull();
+  });
+});
+
+describe('sampleStep', () => {
+  test('a tile near the eye is drawn from every sample, a far one from fewer', () => {
+    expect(sampleStep(300)).toBe(1);
+    expect(sampleStep(1199)).toBe(1);
+    expect(sampleStep(1201)).toBe(FAR_STEP);
+    expect(sampleStep(20000)).toBe(FAR_STEP);
+  });
+
+  test('between the two distances a tile stays as it is', () => {
+    expect(sampleStep(1100, 1)).toBe(1);
+    expect(sampleStep(1100, FAR_STEP)).toBe(FAR_STEP);
+    expect(sampleStep(999, FAR_STEP)).toBe(1);
+    expect(sampleStep(1201, 1)).toBe(FAR_STEP);
+  });
+
+  test('the step divides a real tile, whose 251 samples are 250 steps', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../../public/data/manifest.json', import.meta.url)));
+    expect((manifest.terrain.tiles.samples - 1) % FAR_STEP).toBe(0);
   });
 });
 

@@ -43,6 +43,25 @@ export function squaresNear(e, n, radius, size, offset = 0) {
   return found.map(({ ix, iy }) => [ix, iy]);
 }
 
+// A detailed tile that is far from the eye is drawn from every second sample of
+// its grid, a quarter of the triangles. Over all the tiles, the ground between
+// the samples kept is then off by 0.05 m on average, by under 0.65 m at 99 in
+// 100 places and by over 1 m at 4 in 1000 (quays, cuttings and embankments).
+// At 1200 m a pixel of a view 900 pixels high is 0.9 m of ground.
+export const FAR_STEP = 2;
+const FAR = 1200; // metres from the eye beyond which a tile is drawn coarser
+const NEAR = 1000; // and within which it is drawn in full again
+
+/**
+ * How many samples apart a tile's vertices are, for a tile `distance` metres
+ * from the eye that is now drawn at `current`. Between the two distances it
+ * stays as it is, so a tile does not change back and forth at the line.
+ */
+export function sampleStep(distance, current = 1) {
+  if (current === 1) return distance > FAR ? FAR_STEP : 1;
+  return distance < NEAR ? 1 : FAR_STEP;
+}
+
 /**
  * The tiling described by the manifest's `terrain` entry. A square is named by
  * the kilometre coordinates of its south-west corner, [kx, ky]. Its samples start
