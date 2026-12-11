@@ -1,0 +1,530 @@
+// A spike, to be thrown away: a few square kilometres of the city by night at
+// street level, drawn with three's WebGPU renderer. The ground is triangles by
+// kind of surface, the street lamps are lights, and the frame goes through
+// screen-space reflections, ambient occlusion and bloom. A car drives on it.
+//
+//   arrows / WASD   drive          space  brake
+//   P               autopilot along the longest road
+//   C               camera: chase, bonnet, high
+//   1 2 3 4         reflections, occlusion, bloom, wet ground on and off
+//
+// ?lights=plain uses three's ordinary lights (fewer lamps lit) in place of the
+// clustered ones, ?lamps=N sets how many lamps are lit at a time.
+import {
+  ACESFilmicToneMapping,
+  BackSide,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  DoubleSide,
+  FogExp2,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshBasicNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+  PerspectiveCamera,
+  PMREMGenerator,
+  PointLight,
+  RenderPipeline,
+  Scene,
+  SphereGeometry,
+  SpotLight,
+  SRGBColorSpace,
+  Vector3,
+  WebGPURenderer,
+} from 'three/webgpu';
+import { attribute, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, vec3, vec4 } from 'three/tsl';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { createBuildingTiling } from '../data/buildings.js';
+import { loadManifest } from '../data/manifest.js';
+import { createFrame } from '../geo/projection.js';
+import { SURFACES, surfaceIndex } from '../materials.js';
+import { PROPERTIES, buildingColour } from '../modes.js';
+import { loadWorld } from './world.js';
+
+const DATA = `${import.meta.env.BASE_URL}data/`;
+const OVERLAYS = `${import.meta.env.BASE_URL}overlays/`;
+const query = new URLSearchParams(location.search);
+const hud = document.getElementById('hud');
+
+// --- Rendering choices ---------------------------------------------------------
+// What each kind of ground is made of: its own colour, how rough it is dry, and
+// whether rain pools on it. None of this is in OpenStreetMap.
+const GROUND = {
+  water: { colour: '#04070b', roughness: 0.04, wet: false },
+  land: { colour: '#55534f', roughness: 0.9, wet: true },
+  green: { colour: '#1c2f17', roughness: 1, wet: false },
+  wood: { colour: '#152612', roughness: 1, wet: false },
+  sand: { colour: '#6b6146', roughness: 1, wet: false },
+  pier: { colour: '#4a4844', roughness: 0.85, wet: true },
+  plaza: { colour: '#6a665f', roughness: 0.8, wet: true },
+  path: { colour: '#5a5a5e', roughness: 0.85, wet: true },
+  rail: { colour: '#252528', roughness: 0.7, wet: false },
+  road: { colour: '#3c3d40', roughness: 0.8, wet: true },
+  road_major: { colour: '#3e3e40', roughness: 0.75, wet: true },
+};
+const PUDDLE_ROUGHNESS = 0.06;
+const LAMP_COLOUR = '#ffcf9a';
+const LAMP_CANDELA = 130;
+const LAMP_REACH = 45; // metres a lamp lights
+const LAMPS_LIT = Number(query.get('lamps')) || (query.get('lights') === 'plain' ? 24 : 160);
+const BUILDING_REACH = 1100; // metres from the start that buildings are loaded within
+const FOG = '#0b0e15';
+// Where the drive starts, as longitude and latitude: ?at=12.59,55.68. Nyhavn unless said.
+const START = (query.get('at') ?? '12.5905,55.6800').split(',').map(Number);
+
+const wetness = uniform(1);
+
+function groundMaterial({ colour, roughness: dry, wet }) {
+  const material = new MeshStandardNodeMaterial({ color: colour, roughness: dry, metalness: 0 });
+  if (wet) {
+    // Puddles: where a slow noise over the ground is high, the surface is water.
+    const pools = smoothstep(0.05, 0.4, mx_noise_float(positionWorld.xz.mul(0.07)).add(mx_noise_float(positionWorld.xz.mul(0.45)).mul(0.35)));
+    // Wet all over, which smooths it some, and a mirror where the water stands.
+    material.roughnessNode = mix(dry, mix(dry * 0.6, PUDDLE_ROUGHNESS, pools), wetness);
+    material.colorNode = vec3(...new Color(colour).toArray()).mul(mix(1, 0.55, pools.mul(wetness)));
+  }
+  return material;
+}
+
+function addGround(scene, ground) {
+  const materials = Object.fromEntries(Object.entries(GROUND).map(([kind, spec]) => [kind, groundMaterial(spec)]));
+  for (const { kind, position, index } of ground) {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(position, 3));
+    geometry.setIndex(new BufferAttribute(index, 1));
+    geometry.computeVertexNormals();
+    const mesh = new Mesh(geometry, materials[kind]);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+}
+
+async function addBuildings(scene, manifest, frame, [x, z]) {
+  const tiling = createBuildingTiling(manifest.buildings).detail;
+  const material = new MeshStandardNodeMaterial({ side: DoubleSide, shadowSide: DoubleSide, vertexColors: true, flatShading: true });
+  const surface = attribute('surface', 'vec2');
+  material.roughnessNode = surface.x;
+  material.metalnessNode = surface.y;
+  const loader = new GLTFLoader();
+  const colour = new Color();
+  const keys = tiling.near(...frame.toUtm(x, z), BUILDING_REACH);
+  await Promise.all(
+    keys.map(async (key) => {
+      const [list, glb] = await Promise.all([fetch(DATA + tiling.listUrl(key)).then((r) => r.json()), fetch(DATA + tiling.meshUrl(key)).then((r) => r.arrayBuffer())]);
+      const mesh = (await loader.parseAsync(glb, '')).scene.children[0];
+      const geometry = mesh.geometry;
+      const count = geometry.attributes.position.count;
+      const about = geometry.attributes._building; // [building, kind] per vertex
+      const colours = new Float32Array(count * 3);
+      const surfaces = new Float32Array(count * 2);
+      const properties = {};
+      for (let k = 0; k < list.id.length; k++) {
+        for (const name of PROPERTIES) properties[name] = list[name][k];
+        const shades = [0, 1].map((kind) => colour.setRGB(...buildingColour('material', properties, kind).map((c) => c / 255), SRGBColorSpace).toArray());
+        const places = [surfaceIndex(0, list.wall[k]), surfaceIndex(1, list.roofing[k])];
+        for (let v = list.vertexStart[k]; v < list.vertexStart[k + 1]; v++) {
+          const kind = about.getY(v);
+          colours.set(shades[kind], v * 3);
+          surfaces[v * 2] = SURFACES[places[kind]].roughness;
+          surfaces[v * 2 + 1] = SURFACES[places[kind]].metalness;
+        }
+      }
+      geometry.deleteAttribute('_building');
+      geometry.setAttribute('color', new BufferAttribute(colours, 3));
+      geometry.setAttribute('surface', new BufferAttribute(surfaces, 2));
+      mesh.material = material;
+      mesh.castShadow = mesh.receiveShadow = true;
+      // The file is in metres east, north and up from the tile's corner.
+      const holder = new Group();
+      const [hx, hz] = frame.toLocal(...tiling.corner(key));
+      holder.position.set(hx, 0, hz);
+      holder.rotation.x = -Math.PI / 2;
+      holder.add(mesh);
+      scene.add(holder);
+    }),
+  );
+  return keys.length;
+}
+
+// The night sky: a dome that is dark overhead and carries the city's glow at the
+// horizon. It is also what smooth surfaces mirror where nothing else is in view.
+function createSky(scene, renderer) {
+  const up = positionLocal.normalize().y;
+  const material = new MeshBasicNodeMaterial({ side: BackSide, fog: false, depthWrite: false });
+  material.colorNode = mix(vec3(0.07, 0.05, 0.04), vec3(0.012, 0.016, 0.03), smoothstep(-0.05, 0.45, up));
+  const dome = new Mesh(new SphereGeometry(6000, 32, 16), material);
+  dome.frustumCulled = false;
+  const alone = new Scene();
+  alone.add(dome);
+  scene.environment = new PMREMGenerator(renderer).fromScene(alone).texture;
+  scene.environmentIntensity = 2.5;
+  scene.add(dome);
+  return dome;
+}
+
+// The street lamps: a mast and a glowing head for each, and real lights on the
+// ones nearest the car. A light is dimmed towards the edge of what is lit, so
+// none switches on or off in sight.
+function createLamps(scene, lamps) {
+  const head = new MeshBasicNodeMaterial();
+  head.colorNode = vec3(...new Color(LAMP_COLOUR).toArray()).mul(5);
+  const heads = new InstancedMesh(new SphereGeometry(0.24, 10, 6), head, lamps.count);
+  const masts = new InstancedMesh(new CylinderGeometry(0.05, 0.08, 1, 6).translate(0, 0.5, 0), new MeshStandardNodeMaterial({ color: '#30302e', roughness: 0.5, metalness: 0.6 }), lamps.count);
+  const matrix = new Matrix4();
+  for (let i = 0; i < lamps.count; i++) {
+    heads.setMatrixAt(i, matrix.makeTranslation(lamps.x[i], lamps.y[i] + lamps.mast[i], lamps.z[i]));
+    masts.setMatrixAt(i, matrix.makeScale(1, lamps.mast[i] - 0.2, 1).setPosition(lamps.x[i], lamps.y[i], lamps.z[i]));
+  }
+  heads.frustumCulled = masts.frustumCulled = false;
+  scene.add(heads, masts);
+
+  // Lamps by cell, to find the near ones.
+  const CELL = 60;
+  const cells = new Map();
+  for (let i = 0; i < lamps.count; i++) {
+    const key = `${Math.floor(lamps.x[i] / CELL)},${Math.floor(lamps.z[i] / CELL)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(i);
+  }
+
+  const lights = Array.from({ length: LAMPS_LIT }, () => {
+    const light = new PointLight(LAMP_COLOUR, 0, LAMP_REACH, 2);
+    light.visible = false;
+    scene.add(light);
+    return light;
+  });
+  const chosen = { x: Infinity, z: Infinity, reach: 0 };
+
+  function choose(x, z) {
+    const near = [];
+    const span = 7;
+    const cx = Math.floor(x / CELL);
+    const cz = Math.floor(z / CELL);
+    for (let ix = cx - span; ix <= cx + span; ix++) {
+      for (let iz = cz - span; iz <= cz + span; iz++) {
+        for (const i of cells.get(`${ix},${iz}`) ?? []) near.push([Math.hypot(lamps.x[i] - x, lamps.z[i] - z), i]);
+      }
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    // What is lit reaches as far as the furthest lamp chosen, less the stretch moved before choosing again.
+    chosen.reach = near.length > lights.length ? near[lights.length][0] : span * CELL;
+    chosen.x = x;
+    chosen.z = z;
+    lights.forEach((light, k) => {
+      light.visible = k < near.length;
+      if (!light.visible) return;
+      const i = near[k][1];
+      light.position.set(lamps.x[i], lamps.y[i] + lamps.mast[i] - 0.3, lamps.z[i]);
+    });
+  }
+
+  return {
+    count: lamps.count,
+    /** Light the lamps around a point. */
+    step(x, z) {
+      if (Math.hypot(x - chosen.x, z - chosen.z) > 12) choose(x, z);
+      const edge = chosen.reach - 12;
+      for (const light of lights) {
+        if (!light.visible) continue;
+        const d = Math.hypot(light.position.x - x, light.position.z - z);
+        light.intensity = LAMP_CANDELA * Math.min(1, Math.max(0, (edge - d) / 30));
+      }
+    },
+    reach: () => chosen.reach,
+  };
+}
+
+function createCar(scene) {
+  const car = new Group();
+  const paint = new MeshPhysicalNodeMaterial({ color: '#a80f1c', metalness: 0.7, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04 });
+  const glass = new MeshPhysicalNodeMaterial({ color: '#05070a', metalness: 0, roughness: 0.03 });
+  const rubber = new MeshStandardNodeMaterial({ color: '#0c0c0d', roughness: 0.9 });
+  const add = (geometry, material, x, y, z) => {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    car.add(mesh);
+    return mesh;
+  };
+  // The car faces along +x.
+  add(new BoxGeometry(4.3, 0.55, 1.8), paint, 0, 0.6, 0);
+  add(new BoxGeometry(2.1, 0.5, 1.6), glass, -0.25, 1.1, 0);
+  add(new BoxGeometry(1.9, 0.05, 1.55), paint, -0.25, 1.37, 0);
+  const wheel = new CylinderGeometry(0.33, 0.33, 0.24, 16).rotateX(Math.PI / 2);
+  for (const [x, z] of [[1.35, 0.82], [1.35, -0.82], [-1.35, 0.82], [-1.35, -0.82]]) add(wheel, rubber, x, 0.33, z);
+
+  const glow = (colour, strength) => {
+    const material = new MeshBasicNodeMaterial();
+    material.colorNode = vec3(...new Color(colour).toArray()).mul(strength);
+    return material;
+  };
+  const white = glow('#dfe8ff', 12);
+  const red = glow('#ff1408', 3);
+  for (const z of [0.62, -0.62]) {
+    add(new BoxGeometry(0.06, 0.14, 0.36), white, 2.16, 0.68, z).castShadow = false;
+    add(new BoxGeometry(0.06, 0.12, 0.42), red, -2.16, 0.72, z).castShadow = false;
+    const beam = new SpotLight('#dfe8ff', 1100, 90, 0.42, 0.8, 2);
+    beam.position.set(2.2, 0.7, z);
+    beam.target.position.set(30, -1.6, z * 1.4);
+    car.add(beam, beam.target);
+    if (z > 0) {
+      beam.castShadow = true;
+      beam.shadow.mapSize.set(1024, 1024);
+      beam.shadow.camera.near = 0.5;
+      beam.shadow.camera.far = 90;
+      beam.shadow.bias = -0.0005;
+    }
+  }
+  const tail = new PointLight('#ff1408', 3, 8, 2);
+  tail.position.set(-2.5, 0.7, 0);
+  car.add(tail);
+  scene.add(car);
+  return car;
+}
+
+const DRIVABLE = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified']);
+
+// The road to carry on along from the end of one: the road that starts or ends
+// there and turns the least, as { road, along, direction }, or null at a dead end.
+function nextRoad(roads, current, [x, , z], heading) {
+  let best = null;
+  for (const road of roads) {
+    if (road === current || !DRIVABLE.has(road.kind) || road.points.length < 2) continue;
+    for (const [at, direction] of [[0, 1], [road.points.length - 1, -1]]) {
+      const p = road.points[at];
+      if (Math.hypot(p[0] - x, p[2] - z) > 1.5) continue;
+      const q = road.points[at + direction];
+      const turn = Math.abs(Math.atan2(Math.sin(Math.atan2(q[2] - p[2], q[0] - p[0]) - heading), Math.cos(Math.atan2(q[2] - p[2], q[0] - p[0]) - heading)));
+      if (!best || turn < best.turn) best = { road, along: at + direction, direction, turn };
+    }
+  }
+  return best && best.turn < 2.4 ? best : null;
+}
+
+// The longest road that passes within `reach` metres of a point, as a line to drive along.
+function longestRoad(roads, [x, z], reach = 350) {
+  const length = (points) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - points[i][0], p[2] - points[i][2]), 0);
+  return roads.filter((road) => DRIVABLE.has(road.kind) && !road.bridge && road.points.some((p) => Math.hypot(p[0] - x, p[2] - z) < reach)).map((road) => ({ road, length: length(road.points) })).sort((a, b) => b.length - a.length)[0];
+}
+
+async function start() {
+  const canvas = document.getElementById('scene');
+  const renderer = new WebGPURenderer({ canvas, antialias: false });
+  if (query.get('lights') !== 'plain') renderer.lighting = new ClusteredLighting(256, 32, 24, 64);
+  await renderer.init();
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.shadowMap.enabled = true;
+
+  const manifest = await loadManifest(DATA);
+  const frame = createFrame(manifest.origin);
+  const world = await loadWorld({ base: DATA, overlays: OVERLAYS, manifest, frame });
+
+  const scene = new Scene();
+  scene.fog = new FogExp2(FOG, 0.0045);
+  createSky(scene, renderer);
+  addGround(scene, world.ground);
+  const lamps = createLamps(scene, world.lamps);
+
+  const route = longestRoad(world.roads, frame.lonLatToLocal(...START));
+  const from = route.road.points[Math.floor(route.road.points.length / 2)];
+  const tiles = await addBuildings(scene, manifest, frame, [from[0], from[2]]);
+
+  // Moonlight: weak, with a direction, and it casts shadows around the car.
+  const moon = new DirectionalLight('#8fa6d6', 0.3);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -160, right: 160, top: 160, bottom: -160, near: 1, far: 900 });
+  moon.shadow.bias = -0.0004;
+  moon.shadow.normalBias = 0.3;
+  scene.add(moon, moon.target);
+  const moonFrom = new Vector3(-0.45, 0.6, 0.35).normalize().multiplyScalar(400);
+
+  const car = createCar(scene);
+  const camera = new PerspectiveCamera(58, 1, 0.3, 5000);
+
+  // --- The frame: the scene, then what is worked out from the picture of it ---
+  const scenePass = pass(scene, camera);
+  scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), metalrough: vec2(metalness, roughness) }));
+  const colour = scenePass.getTextureNode('output');
+  const depth = scenePass.getTextureNode('depth');
+  const packedNormal = scenePass.getTextureNode('normal');
+  const normal = sample((uv) => unpackRGBToNormal(packedNormal.sample(uv)));
+  const metalRough = scenePass.getTextureNode('metalrough');
+
+  const occlusion = ao(depth, normal, camera);
+  const reflections = ssr(colour, depth, normal, { metalnessNode: metalRough.r, roughnessNode: metalRough.g, reflectNonMetals: true, camera });
+  reflections.maxDistance.value = 60;
+  reflections.thickness.value = 0.6;
+  reflections.quality.value = 0.6;
+
+  const pipeline = new RenderPipeline(renderer);
+  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', wet: query.get('wet') !== '0' };
+  function compose() {
+    let out = colour;
+    if (on.occlusion) out = vec4(out.rgb.mul(occlusion.getTextureNode().r), out.a);
+    if (on.reflections) {
+      // A mirror image counts for as much as the surface mirrors: all of it on
+      // metal, on anything else more the smoother it is and the lower it is looked along.
+      const rough = metalRough.g;
+      const facing = normal.z.abs().clamp(0, 1);
+      const fresnel = facing.oneMinus().pow(5).mul(0.96).add(0.04);
+      const share = mix(fresnel, 1, metalRough.r).mul(rough.oneMinus().pow(2)).mul(reflections.a);
+      out = vec4(out.rgb.add(reflections.rgb.mul(share)), out.a);
+    }
+    if (on.bloom) out = out.add(bloom(out, 0.45, 0.5, 1.2));
+    pipeline.outputNode = out;
+    pipeline.needsUpdate = true;
+    wetness.value = on.wet ? 1 : 0;
+  }
+  compose();
+
+  function resize() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  // --- Driving -------------------------------------------------------------------
+  const keys = new Set();
+  const views = ['chase', 'bonnet', 'high'];
+  let view = query.get('view') ?? 'chase';
+  let auto = query.get('auto') !== '0';
+  addEventListener('keydown', (event) => {
+    keys.add(event.code);
+    if (event.code === 'KeyP') auto = !auto;
+    if (event.code === 'KeyC') view = views[(views.indexOf(view) + 1) % views.length];
+    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet' }[event.code];
+    if (toggle) {
+      on[toggle] = !on[toggle];
+      compose();
+    }
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+      if (event.code !== 'Space' && event.code !== 'KeyP') auto = false;
+      event.preventDefault();
+    }
+  });
+  addEventListener('keyup', (event) => keys.delete(event.code));
+  const held = (...codes) => codes.some((code) => keys.has(code));
+
+  const state = { x: from[0], z: from[2], heading: 0, speed: 0, steer: 0, along: 0, direction: 1 };
+  // Where the autopilot is on its road: the index of the point it is heading for.
+  let road = route.road;
+  let points = road.points;
+  state.along = Math.floor(points.length / 2) + 1;
+  state.heading = Math.atan2(points[state.along][2] - from[2], points[state.along][0] - from[0]);
+
+  function drive(dt) {
+    let throttle = 0;
+    let steer = 0;
+    if (auto) {
+      let target = points[state.along];
+      while (Math.hypot(target[0] - state.x, target[2] - state.z) < 6) {
+        if (state.along + state.direction < 0 || state.along + state.direction >= points.length) {
+          const next = nextRoad(world.roads, road, target, state.heading);
+          if (next) {
+            road = next.road;
+            points = road.points;
+            state.along = next.along - next.direction;
+            state.direction = next.direction;
+          } else {
+            state.direction *= -1;
+          }
+        }
+        state.along += state.direction;
+        target = points[state.along];
+      }
+      const wanted = Math.atan2(target[2] - state.z, target[0] - state.x);
+      const off = Math.atan2(Math.sin(wanted - state.heading), Math.cos(wanted - state.heading));
+      steer = Math.max(-1, Math.min(1, off * 2));
+      throttle = state.speed < (Math.abs(off) > 0.5 ? 5 : 13) ? 0.6 : 0;
+    } else {
+      throttle = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 0.7 : 0);
+      steer = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0);
+    }
+    const brake = held('Space') ? 14 : 0;
+    state.speed += (throttle * 7 - state.speed * 0.12 - Math.sign(state.speed) * (brake + 0.3)) * dt;
+    if (Math.abs(state.speed) < 0.05 && !throttle) state.speed = 0;
+    const limit = 0.55 / (1 + Math.abs(state.speed) * 0.06);
+    state.steer += (steer * limit - state.steer) * Math.min(1, dt * 6);
+    state.heading += (state.speed / 2.7) * Math.tan(state.steer) * dt;
+    state.x += Math.cos(state.heading) * state.speed * dt;
+    state.z += Math.sin(state.heading) * state.speed * dt;
+
+    const cos = Math.cos(state.heading);
+    const sin = Math.sin(state.heading);
+    const y = world.heightAt(state.x, state.z);
+    const pitch = Math.atan2(world.heightAt(state.x + cos * 1.35, state.z + sin * 1.35) - world.heightAt(state.x - cos * 1.35, state.z - sin * 1.35), 2.7);
+    car.position.set(state.x, y, state.z);
+    car.rotation.set(0, -state.heading, pitch, 'YZX');
+  }
+
+  const eye = new Vector3();
+  const look = new Vector3();
+  let settled = false;
+  function follow(dt) {
+    const cos = Math.cos(state.heading);
+    const sin = Math.sin(state.heading);
+    const y = car.position.y;
+    const [back, up, ahead, rise] = { chase: [7.5, 2.4, 6, 1], bonnet: [-0.95, 1.05, 30, 0.6], high: [38, 30, 10, 0] }[view];
+    eye.set(state.x - cos * back, y + up, state.z - sin * back);
+    look.set(state.x + cos * ahead, y + rise, state.z + sin * ahead);
+    const ease = settled && view !== 'bonnet' ? Math.min(1, dt * 5) : 1;
+    settled = true;
+    camera.position.lerp(eye, ease);
+    camera.lookAt(look);
+    moon.target.position.set(Math.round(state.x / 4) * 4, y, Math.round(state.z / 4) * 4);
+    moon.position.copy(moon.target.position).add(moonFrom);
+  }
+
+  let last = performance.now();
+  let frames = 0;
+  let since = last;
+  let fps = 0;
+  const describe = () =>
+    [
+      `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
+      `${(state.speed * 3.6).toFixed(0)} km/h on ${road.name ?? road.kind}${auto ? '   (autopilot, P)' : ''}`,
+      `${world.lamps.count} lamps, ${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m   ${tiles} building tiles`,
+      `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   C camera: ${view}`,
+    ].join('\n');
+
+  renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    drive(dt);
+    follow(dt);
+    lamps.step(state.x + Math.cos(state.heading) * 40, state.z + Math.sin(state.heading) * 40);
+    pipeline.render();
+    frames++;
+    if (now - since > 500) {
+      fps = (frames * 1000) / (now - since);
+      frames = 0;
+      since = now;
+      hud.textContent = describe();
+    }
+    window.__street = { fps, state, ready: true };
+  });
+}
+
+start().catch((error) => {
+  console.error(error);
+  hud.textContent = `Could not start: ${error.message}`;
+});

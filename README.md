@@ -50,6 +50,29 @@ lamps lit; that nothing is drawn while nothing changes, by day or by night, with
 switched on; that the browser's console stays free of errors; and that no request
 leaves the server.
 
+## Street-level spike (WebGPU)
+
+`street.html` (`npm run dev`, then http://localhost:5173/street.html) is a throwaway trial of
+where the viewer is going: a driving game drawn with three's `WebGPURenderer`. It shows nine
+square kilometres around Nyhavn by night, from a car. It needs a browser with WebGPU.
+
+- The ground is not a picture but triangles, one mesh per kind of surface, made by
+  `scripts/build_ground_vectors.py` from the same OpenStreetMap ways as the ground images
+  (`public/data/groundmesh/`). Each square also gets its roads as centre lines with their
+  class, width and name, which the autopilot follows.
+- The municipality's street lamps are lights: the 160 nearest the car are lit at a time, with
+  three's clustered lighting. They cast no shadows, so their light passes through buildings.
+- The frame goes through screen-space reflections, ambient occlusion and bloom. Keys 1 to 4
+  switch reflections, occlusion, bloom and the wet ground on and off, to compare.
+- The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
+
+Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.
+`?at=longitude,latitude` starts elsewhere inside the nine squares, `?lights=plain` uses three's
+ordinary lights (24 lamps lit) in place of the clustered ones.
+
+More squares: `uv run scripts/build_ground_vectors.py --around 12.5912,55.6797 --reach 1`
+(needs `npm run data:fetch` first, for the OpenStreetMap ways).
+
 ## How it is put together
 
 The viewer works in metres, in ETRS89 / UTM zone 32N (EPSG:25832) moved to an origin in the middle
