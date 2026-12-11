@@ -12,6 +12,9 @@
 //
 // ?lamps=lights starts with three's lights. For those, ?lights=plain uses the
 // ordinary ones (fewer lamps lit) in place of the clustered, and ?lit=N sets how many.
+//
+// The picture is drawn with fewer pixels than the screen has where that is what it
+// takes to show 60 frames a second (pace.js); ?share=1 draws every pixel regardless.
 import {
   ACESFilmicToneMapping,
   BackSide,
@@ -64,6 +67,7 @@ import { PROPERTIES, buildingColour } from '../modes.js';
 import { HEIGHT, LENGTH, WIDTH, createCar } from './car.js';
 import { WHEELBASE, ahead, bump, follow as steerAlong, forwardSpeed, parked, step } from './drive.js';
 import { createLampLight } from './lamplight.js';
+import { createPace, shareFor } from './pace.js';
 import { DRIVABLE, ROUTES, clock, createGraph, nearestNode, pathLength, shortestPath } from './route.js';
 import { loadWorld } from './world.js';
 
@@ -96,8 +100,10 @@ const LAMP_REACH = 45; // metres a lamp lights
 const LAMPS_LIT = Number(query.get('lit')) || (query.get('lights') === 'plain' ? 24 : 160);
 const BUILDING_REACH = 600; // metres from the way to be driven that buildings are loaded within
 const FOG = '#0b0e15';
+const START_PIXELS = 2.1e6; // pixels drawn before anything is known of how fast they are drawn
 const PROBE_SIZE = 128; // pixels along a side of each of the six pictures of the surroundings
 const PROBE_EVERY = 20; // frames between drawing them anew
+const PROBE_FAR = 400; // metres they show: the fog has all but hidden what is further
 // Where the drive starts, as longitude and latitude: ?at=12.59,55.68. Nyhavn unless said.
 // A route to drive against the clock (?route=harbour, and the first of them if nothing is asked for),
 // or, with ?at=lon,lat or ?road=Name, somewhere to drive about.
@@ -362,12 +368,18 @@ function createLamps(scene, lamps) {
     count: lamps.count,
     /** Light the lamps around a point. */
     step(x, z, lit = true) {
+      // Unlit, they are out of the scene: a light of no strength costs as much as any other.
+      if (!lit) {
+        if (chosen.x !== Infinity) for (const light of lights) light.visible = false;
+        chosen.x = chosen.z = Infinity;
+        return;
+      }
       if (Math.hypot(x - chosen.x, z - chosen.z) > 12) choose(x, z);
       const edge = chosen.reach - 12;
       for (const light of lights) {
         if (!light.visible) continue;
         const d = Math.hypot(light.position.x - x, light.position.z - z);
-        light.intensity = lit ? LAMP_CANDELA * Math.min(1, Math.max(0, (edge - d) / 30)) : 0;
+        light.intensity = LAMP_CANDELA * Math.min(1, Math.max(0, (edge - d) / 30));
       }
     },
     reach: () => chosen.reach,
@@ -511,7 +523,12 @@ async function start() {
   // There are two sets of pictures: one is drawn into while the other is the one mirrored, by turns,
   // since the street being drawn into them mirrors its surroundings too.
   const sets = [0, 1].map(() => new CubeRenderTarget(PROBE_SIZE, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter }));
-  const probes = sets.map((set) => new CubeCamera(0.5, 800, set));
+  const probes = sets.map((set) => {
+    const probe = new CubeCamera(0.5, PROBE_FAR, set);
+    probe.coordinateSystem = renderer.coordinateSystem;
+    probe.updateCoordinateSystem();
+    return probe;
+  });
   const readers = []; // the nodes that read the pictures, to be pointed at the newer set
   let newest = 0;
   class Surroundings extends Node {
@@ -526,21 +543,34 @@ async function start() {
     }
   }
   const surroundings = new Surroundings();
+  // The six pictures are drawn one a frame, from where the car was at the first of them,
+  // so that no frame carries all six: `face` is the next to draw, 6 when the set is done.
   let probed = -Infinity;
+  let face = 6;
   function mirror(frameNumber) {
     const wanted = on.probe ? surroundings : null;
     if (scene.environmentNode !== wanted) {
       scene.environmentNode = wanted;
       scene.traverse((object) => object.material && (object.material.needsUpdate = true));
     }
-    if (!on.probe || frameNumber - probed < PROBE_EVERY) return;
-    probed = frameNumber;
-    const next = 1 - newest;
-    probes[next].position.set(car.position.x, car.position.y + 1.6, car.position.z);
+    if (!on.probe) return;
+    const probe = probes[1 - newest];
+    if (face === 6 && frameNumber - probed >= PROBE_EVERY) {
+      probed = frameNumber;
+      face = 0;
+      probe.position.set(car.position.x, car.position.y + 1.6, car.position.z);
+      probe.updateMatrixWorld();
+    }
+    if (face === 6) return;
+    // The smaller, blurrier copies are made when the last of the six is drawn.
+    probe.renderTarget.texture.mipmapsAutoUpdate = face === 5;
     car.visible = false;
-    probes[next].update(renderer, scene);
+    renderer.setRenderTarget(probe.renderTarget, face);
+    renderer.render(scene, probe.children[face]);
+    renderer.setRenderTarget(null);
     car.visible = true;
-    newest = next;
+    if (++face < 6) return;
+    newest = 1 - newest;
     for (const reader of readers) reader.value = sets[newest].texture;
   }
 
@@ -557,8 +587,13 @@ async function start() {
   const metalRough = scenePass.getTextureNode('metalrough');
   const motion = scenePass.getTextureNode('velocity');
 
+  // At half the picture's size, which cannot be told from the whole of it.
   const occlusion = ao(depth, normal, camera);
-  const reflections = ssr(colour, depth, normal, { metalnessNode: metalRough.r, roughnessNode: metalRough.g, reflectNonMetals: true, camera });
+  occlusion.resolutionScale = 0.5;
+  // three weighs a mirror image by how much of a metal the surface is, so only metal shows one
+  // (the car, a metal roof): the rest of the picture is left out of the search, which was most of
+  // a frame's cost. The picture is the same for it.
+  const reflections = ssr(colour, depth, normal, { metalnessNode: metalRough.r, roughnessNode: metalRough.g, reflectNonMetals: false, camera });
   reflections.maxDistance.value = 60;
   reflections.thickness.value = 0.6;
   reflections.quality.value = 0.6;
@@ -587,10 +622,20 @@ async function start() {
   }
   compose();
 
+  // The picture is drawn at a share of the screen's pixels, so that a frame is done in time (pace.js):
+  // about a full-HD picture's worth to start with, and fewer if frames come late.
+  // ?share=0.5 holds it at that.
+  const ratio = () => Math.min(devicePixelRatio || 1, 2);
+  const held = Number(query.get('share')) || 0;
+  const pace = createPace({ share: held || shareFor(START_PIXELS, canvas.clientWidth, canvas.clientHeight, ratio()) });
+  // The first frame is drawn at every pixel of the screen. The clustered lights then set aside room
+  // for the largest the picture can be; if it grew past what they have, they and every material
+  // would be built anew, and that stops everything for a quarter of a second.
+  let first = true;
   function resize() {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(ratio() * (first ? 1 : pace.share));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -624,7 +669,7 @@ async function start() {
     }
   });
   addEventListener('keyup', (event) => keys.delete(event.code));
-  const held = (...codes) => codes.some((code) => keys.has(code));
+  const pressed = (...codes) => codes.some((code) => keys.has(code));
 
   // What the car stands on: the ground, or a bridge's deck if one is over the
   // ground there and no more than a step above where the car is.
@@ -662,13 +707,13 @@ async function start() {
       if (run.going) run.helped = true;
     } else {
       controls = {
-        throttle: (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0),
-        steer: (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0),
+        throttle: (pressed('KeyW', 'ArrowUp') ? 1 : 0) - (pressed('KeyS', 'ArrowDown') ? 1 : 0),
+        steer: (pressed('KeyD', 'ArrowRight') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft') ? 1 : 0),
       };
       run.along = ahead(state, path, run.along);
     }
     const before = forwardSpeed(state);
-    const next = step(state, { ...controls, handbrake: held('Space') }, dt);
+    const next = step(state, { ...controls, handbrake: pressed('Space') }, dt);
     // A building stops the car, when it is driven by hand: the autopilot keeps to the roads,
     // and some of those pass through gateways.
     const cos = Math.cos(state.heading);
@@ -734,6 +779,23 @@ async function start() {
     moon.position.copy(moon.target.position).add(moonFrom);
   }
 
+  // The shadows are drawn once a frame, for the frame itself: not again for each picture of the surroundings.
+  const shadows = [];
+  scene.traverse((object) => object.isLight && object.castShadow && shadows.push(object.shadow));
+  for (const shadow of shadows) shadow.autoUpdate = false;
+
+  // The pace goes by when the graphics card has finished each frame, which is what tells whether it
+  // keeps up: the browser goes on asking for frames in time for a good while after it has fallen behind.
+  // A new size is taken at the start of the next frame.
+  const queue = renderer.backend.device?.queue;
+  let finishedAt = 0;
+  let resized = false;
+  function finished() {
+    const at = performance.now();
+    if (finishedAt && !held && !document.hidden && pace.frame(at - finishedAt, at) !== null) resized = true;
+    finishedAt = at;
+  }
+
   let ticks = 0;
   let last = performance.now();
   let frames = 0;
@@ -741,7 +803,7 @@ async function start() {
   let fps = 0;
   const describe = () =>
     [
-      `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
+      `${fps.toFixed(0)} fps   ${canvas.width} × ${canvas.height} drawn, ${Math.round(pace.share * 100)}% of the screen's   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
       `${ROUTE ? `${ROUTE.name}, ${(pathLength(path) / 1000).toFixed(2)} km   R again   N next route   ` : ''}P autopilot ${auto ? 'on' : 'off'}`,
       `${world.lamps.count} lamps: ${on.baked ? 'all lit, stopped by buildings' : `${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m, through buildings`} (L)   ${tiles} building tiles   ${trees} trees`,
       `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   6 mirror the surroundings ${on.probe ? 'on' : 'off'}   C camera: ${view}`,
@@ -751,11 +813,22 @@ async function start() {
     const now = performance.now();
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    if (resized) {
+      resized = false;
+      resize();
+    }
     drive(dt);
     follow(dt);
     lamps.step(state.x + Math.cos(state.heading) * 40, state.z + Math.sin(state.heading) * 40, !on.baked);
     mirror(ticks++);
+    for (const shadow of shadows) shadow.needsUpdate = true;
     pipeline.render();
+    if (first) {
+      first = false;
+      resize();
+    }
+    if (queue) queue.onSubmittedWorkDone().then(finished);
+    else finished();
     frames++;
     if (now - since > 500) {
       fps = (frames * 1000) / (now - since);
@@ -770,7 +843,7 @@ async function start() {
       else if (run.done) race.textContent = `${clock(run.time)}${run.helped ? '  (autopilot)' : best === run.time ? '  best' : ''}\nR to go again`;
       else race.textContent = `${clock(run.time)}   ${kmh}   ${left.toFixed(0)} m to go${best ? `   best ${clock(best)}` : ''}${run.going ? '' : '\nW or ↑ to go'}`;
     }
-    window.__street = { fps, state, run, solid, speed: forwardSpeed(state), ready: true };
+    window.__street = { fps, state, run, solid, speed: forwardSpeed(state), renderer, share: pace.share, ready: true };
   });
 }
 

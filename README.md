@@ -82,6 +82,13 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
 - The car slides when turned hard at speed or with the handbrake (space), leans in bends, and casts
   a shadow in every lamp's light: the lamp light asks whether the car's box is in the way.
   `src/street/drive.js` and `route.js` are plain arithmetic, with tests.
+- It is drawn at 60 frames a second, with fewer pixels than the screen has where that is what it
+  takes: `src/street/pace.js` starts at about a full-HD picture's worth, draws smaller as soon as
+  the graphics card falls behind, and now and then tries a larger picture, which it keeps only if
+  one a good deal larger held. The top line shows the size drawn; `?share=1` draws every pixel of
+  the screen regardless. The mirror images are searched for on metal only, which is all that three
+  shows them on; the six pictures of the surroundings are drawn one a frame; and a lamp that is
+  out of reach of a surface costs it nothing.
 - The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
 
 Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.

@@ -13,7 +13,7 @@
 // The car casts a shadow in every lamp's light: a point is in it if the straight
 // line from the point to the lamp passes through the car's box.
 import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, NearestFilter, RedFormat, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector2, Vector3 } from 'three/webgpu';
-import { Fn, atan, cameraPosition, float, int, ivec2, normalWorld, positionWorld, smoothstep, texture, textureLoad, uniform, vec2, vec3 } from 'three/tsl';
+import { Fn, If, atan, bool, cameraPosition, float, int, ivec2, normalWorld, positionWorld, smoothstep, texture, textureLoad, uniform, vec2, vec3 } from 'three/tsl';
 
 const CELL = 32; // metres across a cell of the grid
 const SLOTS = 16; // lamps a cell can list
@@ -98,38 +98,42 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
     return smoothstep(-0.02, 0.02, enter.sub(leave));
   });
 
-  // The light of the lamp numbered `index` (below zero: none) off a surface.
+  // The light of the lamp numbered `index` off a surface. Nothing is worked out for a lamp
+  // out of reach or behind the surface, which is most of those a cell lists.
   const one = Fn(([index, P, N, V, albedo, rough, metal, shaded]) => {
-    const i = int(index.max(0));
-    const lamp = textureLoad(placeTexture, ivec2(i.mod(ACROSS), i.div(ACROSS))).xyz;
+    const sum = vec3(0).toVar();
+    const lamp = textureLoad(placeTexture, ivec2(index.mod(ACROSS), index.div(ACROSS))).xyz;
     const toLamp = lamp.sub(P);
     const distance = toLamp.length().max(0.05);
     const l = toLamp.div(distance);
-    // The building in the way, if any: how far from the lamp it stands in this direction.
-    const level = toLamp.xz.length();
-    const turn = atan(toLamp.z.negate(), toLamp.x.negate()).div(Math.PI * 2).add(0.5 / angles);
-    const ring = texture(ringTexture, vec2(turn, float(i).add(0.5).div(Math.max(1, count)))).r;
-    const stop = ring.mul(lamps.ringReach);
-    const open = ring.greaterThan(0.995).select(float(1), smoothstep(stop.add(WALL), stop.add(WALL + 1.5), level).oneMinus());
-    // Falls off with the square of the distance, and to nothing at `reach`.
-    const window = distance.div(reach).pow(4).oneMinus().max(0).pow(2);
     const NdotL = N.dot(l).max(0);
-    const arriving = strength.div(distance.mul(distance)).mul(window).mul(open).mul(NdotL).mul(shaded.greaterThan(0.5).select(clearOfCar(P, toLamp), float(1)));
+    If(distance.lessThan(reach).and(NdotL.greaterThan(0)), () => {
+      // The building in the way, if any: how far from the lamp it stands in this direction.
+      const level = toLamp.xz.length();
+      const turn = atan(toLamp.z.negate(), toLamp.x.negate()).div(Math.PI * 2).add(0.5 / angles);
+      const ring = texture(ringTexture, vec2(turn, float(index).add(0.5).div(Math.max(1, count)))).level(0).r;
+      const stop = ring.mul(lamps.ringReach);
+      const open = ring.greaterThan(0.995).select(float(1), smoothstep(stop.add(WALL), stop.add(WALL + 1.5), level).oneMinus());
+      // Falls off with the square of the distance, and to nothing at `reach`.
+      const window = distance.div(reach).pow(4).oneMinus().max(0).pow(2);
+      const arriving = strength.div(distance.mul(distance)).mul(window).mul(open).mul(NdotL).mul(shaded.greaterThan(0.5).select(clearOfCar(P, toLamp), float(1)));
 
-    const h = l.add(V).normalize();
-    const NdotV = N.dot(V).max(0.001);
-    const NdotH = N.dot(h).max(0);
-    const a = rough.mul(rough).max(0.002);
-    const a2 = a.mul(a);
-    const lobe = NdotH.mul(NdotH).mul(a2.sub(1)).add(1);
-    const D = a2.div(lobe.mul(lobe).mul(Math.PI)).min(400);
-    const k = a.mul(0.5);
-    const G = float(1).div(NdotL.mul(k.oneMinus()).add(k).mul(NdotV.mul(k.oneMinus()).add(k)));
-    const F0 = vec3(0.04).mix(albedo, metal);
-    const F = F0.add(F0.oneMinus().mul(V.dot(h).max(0).oneMinus().pow(5)));
-    const mirrored = F.mul(D.mul(G).mul(0.25));
-    const scattered = albedo.mul(metal.oneMinus()).div(Math.PI);
-    return index.lessThan(0).select(vec3(0), scattered.add(mirrored).mul(arriving));
+      const h = l.add(V).normalize();
+      const NdotV = N.dot(V).max(0.001);
+      const NdotH = N.dot(h).max(0);
+      const a = rough.mul(rough).max(0.002);
+      const a2 = a.mul(a);
+      const lobe = NdotH.mul(NdotH).mul(a2.sub(1)).add(1);
+      const D = a2.div(lobe.mul(lobe).mul(Math.PI)).min(400);
+      const k = a.mul(0.5);
+      const G = float(1).div(NdotL.mul(k.oneMinus()).add(k).mul(NdotV.mul(k.oneMinus()).add(k)));
+      const F0 = vec3(0.04).mix(albedo, metal);
+      const F = F0.add(F0.oneMinus().mul(V.dot(h).max(0).oneMinus().pow(5)));
+      const mirrored = F.mul(D.mul(G).mul(0.25));
+      const scattered = albedo.mul(metal.oneMinus()).div(Math.PI);
+      sum.assign(scattered.add(mirrored).mul(arriving));
+    });
+    return sum;
   });
 
   function light({ albedo, roughness, metalness, shaded = true }) {
@@ -139,9 +143,18 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
       const V = cameraPosition.sub(P).normalize();
       const cell = ivec2(P.xz.sub(vec2(box.x, box.z)).div(CELL).floor().clamp(0, cells - 1));
       const sum = vec3(0).toVar();
+      // A cell's list is full from its start: at the first empty slot, the rest are empty too.
+      const more = bool(true).toVar();
       for (let texel = 0; texel < SLOTS / 4; texel++) {
-        const listed = textureLoad(gridTexture, ivec2(cell.x.mul(SLOTS / 4).add(texel), cell.y));
-        for (const index of [listed.x, listed.y, listed.z, listed.w]) sum.addAssign(one(index, P, N, V, albedo, roughness, metalness, float(shaded ? 1 : 0)));
+        If(more, () => {
+          const listed = textureLoad(gridTexture, ivec2(cell.x.mul(SLOTS / 4).add(texel), cell.y)).toVar();
+          for (const index of [listed.x, listed.y, listed.z, listed.w]) {
+            If(index.greaterThanEqual(0), () => {
+              sum.addAssign(one(int(index), P, N, V, albedo, roughness, metalness, float(shaded ? 1 : 0)));
+            });
+          }
+          more.assign(listed.w.greaterThanEqual(0));
+        });
       }
       return sum.mul(tint);
     })();
