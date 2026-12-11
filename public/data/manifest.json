@@ -1224,5 +1224,11 @@
         [729000, 6182000]
       ]
     }
+  },
+  "lamps": {
+    "file": "lamps/lamps.bin",
+    "count": 28400,
+    "angles": 128,
+    "reach": 48.0
   }
 }

@@ -8,8 +8,10 @@
 //   C               camera: chase, bonnet, high
 //   1 2 3 4 5       reflections, occlusion, bloom, wet ground, smooth edges on and off
 //
-// ?lights=plain uses three's ordinary lights (fewer lamps lit) in place of the
-// clustered ones, ?lamps=N sets how many lamps are lit at a time.
+//   L               lamps: their light worked out with buildings in the way, or three's lights
+//
+// ?lamps=lights starts with three's lights. For those, ?lights=plain uses the
+// ordinary ones (fewer lamps lit) in place of the clustered, and ?lit=N sets how many.
 import {
   ACESFilmicToneMapping,
   BackSide,
@@ -40,7 +42,7 @@ import {
   Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import { attribute, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, velocity, vec3, vec4 } from 'three/tsl';
+import { attribute, float, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, velocity, vec3, vec4 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
@@ -52,6 +54,7 @@ import { loadManifest } from '../data/manifest.js';
 import { createFrame } from '../geo/projection.js';
 import { SURFACES, surfaceIndex } from '../materials.js';
 import { PROPERTIES, buildingColour } from '../modes.js';
+import { createLampLight } from './lamplight.js';
 import { loadWorld } from './world.js';
 
 const DATA = `${import.meta.env.BASE_URL}data/`;
@@ -79,7 +82,7 @@ const PUDDLE_ROUGHNESS = 0.06;
 const LAMP_COLOUR = '#ffcf9a';
 const LAMP_CANDELA = 130;
 const LAMP_REACH = 45; // metres a lamp lights
-const LAMPS_LIT = Number(query.get('lamps')) || (query.get('lights') === 'plain' ? 24 : 160);
+const LAMPS_LIT = Number(query.get('lit')) || (query.get('lights') === 'plain' ? 24 : 160);
 const BUILDING_REACH = 1100; // metres from the start that buildings are loaded within
 const FOG = '#0b0e15';
 // Where the drive starts, as longitude and latitude: ?at=12.59,55.68. Nyhavn unless said.
@@ -87,22 +90,24 @@ const START = (query.get('at') ?? '12.5905,55.6800').split(',').map(Number);
 
 const wetness = uniform(1);
 
-function groundMaterial({ colour, roughness: dry, wet }) {
+function groundMaterial({ colour, roughness: dry, wet }, lamplight) {
   const material = new MeshStandardNodeMaterial({ color: colour, roughness: dry, metalness: 0 });
+  material.emissiveNode = lamplight.light({ albedo: vec3(...new Color(colour).toArray()), roughness: float(dry), metalness: float(0) });
   if (wet) {
     // Puddles: where a slow noise over the ground is high, the surface is water.
     const pools = smoothstep(0.05, 0.4, mx_noise_float(positionWorld.xz.mul(0.07)).add(mx_noise_float(positionWorld.xz.mul(0.45)).mul(0.35)));
     // Wet all over, which smooths it some, and a mirror where the water stands.
     material.roughnessNode = mix(dry, mix(dry * 0.6, PUDDLE_ROUGHNESS, pools), wetness);
     material.colorNode = vec3(...new Color(colour).toArray()).mul(mix(1, 0.55, pools.mul(wetness)));
+    material.emissiveNode = lamplight.light({ albedo: material.colorNode, roughness: material.roughnessNode, metalness: float(0) });
   }
   return material;
 }
 
 // A bridge's deck is made of what the ground of its kind is; it is seen from below
 // too, and where it meets the ground at its ends the deck is what is drawn.
-function deckMaterial(spec) {
-  const material = groundMaterial(spec);
+function deckMaterial(spec, lamplight) {
+  const material = groundMaterial(spec, lamplight);
   material.side = material.shadowSide = DoubleSide;
   material.polygonOffset = true;
   material.polygonOffsetFactor = material.polygonOffsetUnits = -2;
@@ -110,10 +115,10 @@ function deckMaterial(spec) {
 }
 
 /** Draws the ground and returns the meshes of the bridges, which are driven on. */
-function addGround(scene, ground) {
-  const materials = Object.fromEntries(Object.entries(GROUND).map(([kind, spec]) => [kind, groundMaterial(spec)]));
-  for (const [kind, spec] of Object.entries(GROUND)) materials[`deck_${kind}`] = deckMaterial(spec);
-  materials.deck_side = deckMaterial({ colour: '#4a4844', roughness: 0.85, wet: false });
+function addGround(scene, ground, lamplight) {
+  const materials = Object.fromEntries(Object.entries(GROUND).map(([kind, spec]) => [kind, groundMaterial(spec, lamplight)]));
+  for (const [kind, spec] of Object.entries(GROUND)) materials[`deck_${kind}`] = deckMaterial(spec, lamplight);
+  materials.deck_side = deckMaterial({ colour: '#4a4844', roughness: 0.85, wet: false }, lamplight);
   const decks = [];
   for (const { kind, position, index } of ground) {
     const geometry = new BufferGeometry();
@@ -131,12 +136,13 @@ function addGround(scene, ground) {
   return decks;
 }
 
-async function addBuildings(scene, manifest, frame, [x, z]) {
+async function addBuildings(scene, manifest, frame, [x, z], lamplight) {
   const tiling = createBuildingTiling(manifest.buildings).detail;
   const material = new MeshStandardNodeMaterial({ side: DoubleSide, shadowSide: DoubleSide, vertexColors: true, flatShading: true });
   const surface = attribute('surface', 'vec2');
   material.roughnessNode = surface.x;
   material.metalnessNode = surface.y;
+  material.emissiveNode = lamplight.light({ albedo: attribute('color', 'vec3'), roughness: surface.x, metalness: surface.y });
   const loader = new GLTFLoader();
   const colour = new Color();
   const keys = tiling.near(...frame.toUtm(x, z), BUILDING_REACH);
@@ -253,13 +259,13 @@ function createLamps(scene, lamps) {
   return {
     count: lamps.count,
     /** Light the lamps around a point. */
-    step(x, z) {
+    step(x, z, lit = true) {
       if (Math.hypot(x - chosen.x, z - chosen.z) > 12) choose(x, z);
       const edge = chosen.reach - 12;
       for (const light of lights) {
         if (!light.visible) continue;
         const d = Math.hypot(light.position.x - x, light.position.z - z);
-        light.intensity = LAMP_CANDELA * Math.min(1, Math.max(0, (edge - d) / 30));
+        light.intensity = lit ? LAMP_CANDELA * Math.min(1, Math.max(0, (edge - d) / 30)) : 0;
       }
     },
     reach: () => chosen.reach,
@@ -355,14 +361,17 @@ async function start() {
   const scene = new Scene();
   scene.fog = new FogExp2(FOG, 0.0045);
   createSky(scene, renderer);
-  const decks = addGround(scene, world.ground);
+  // The lamps' light, stopped by buildings (lamplight.js), or three's own lights, which pass through them: key L.
+  const [boxX, boxZ] = frame.toLocal(world.bounds.west, world.bounds.north);
+  const lamplight = createLampLight({ lamps: world.lamps, box: { x: boxX, z: boxZ, size: world.bounds.east - world.bounds.west }, reach: LAMP_REACH, colour: new Color(LAMP_COLOUR), candela: LAMP_CANDELA });
+  const decks = addGround(scene, world.ground, lamplight);
   const lamps = createLamps(scene, world.lamps);
 
   // ?road=Knippelsbro starts on the longest stretch of that name, bridge or not.
   const named = world.roads.filter((road) => road.name === query.get('road') && road.points.length > 2).sort((a, b) => b.points.length - a.points.length)[0];
   const route = named ? { road: named } : longestRoad(world.roads, frame.lonLatToLocal(...START));
   const from = route.road.points[Math.floor(route.road.points.length / 2)];
-  const tiles = await addBuildings(scene, manifest, frame, [from[0], from[2]]);
+  const tiles = await addBuildings(scene, manifest, frame, [from[0], from[2]], lamplight);
 
   // Moonlight: weak, with a direction, and it casts shadows around the car.
   const moon = new DirectionalLight('#8fa6d6', 0.3);
@@ -395,7 +404,7 @@ async function start() {
   reflections.quality.value = 0.6;
 
   const pipeline = new RenderPipeline(renderer);
-  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', wet: query.get('wet') !== '0', smooth: query.get('aa') !== '0' };
+  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', baked: query.get('lamps') !== 'lights', wet: query.get('wet') !== '0', smooth: query.get('aa') !== '0' };
   function compose() {
     let out = colour;
     if (on.occlusion) out = vec4(out.rgb.mul(occlusion.getTextureNode().r), out.a);
@@ -414,6 +423,7 @@ async function start() {
     pipeline.outputNode = out;
     pipeline.needsUpdate = true;
     wetness.value = on.wet ? 1 : 0;
+    lamplight.strength.value = on.baked ? LAMP_CANDELA : 0;
   }
   compose();
 
@@ -437,7 +447,7 @@ async function start() {
     keys.add(event.code);
     if (event.code === 'KeyP') auto = !auto;
     if (event.code === 'KeyC') view = views[(views.indexOf(view) + 1) % views.length];
-    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth' }[event.code];
+    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth', KeyL: 'baked' }[event.code];
     if (toggle) {
       on[toggle] = !on[toggle];
       compose();
@@ -541,7 +551,7 @@ async function start() {
     [
       `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
       `${(state.speed * 3.6).toFixed(0)} km/h on ${road.name ?? road.kind}${auto ? '   (autopilot, P)' : ''}`,
-      `${world.lamps.count} lamps, ${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m   ${tiles} building tiles`,
+      `${world.lamps.count} lamps: ${on.baked ? 'all lit, stopped by buildings' : `${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m, through buildings`} (L)   ${tiles} building tiles`,
       `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   C camera: ${view}`,
     ].join('\n');
 
@@ -551,7 +561,7 @@ async function start() {
     last = now;
     drive(dt);
     follow(dt);
-    lamps.step(state.x + Math.cos(state.heading) * 40, state.z + Math.sin(state.heading) * 40);
+    lamps.step(state.x + Math.cos(state.heading) * 40, state.z + Math.sin(state.heading) * 40, !on.baked);
     pipeline.render();
     frames++;
     if (now - since > 500) {

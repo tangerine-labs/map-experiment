@@ -3,9 +3,7 @@
 // centre lines, the buildings' detail tiles and the street lamps. No three here
 // but the typed arrays it will be handed.
 import { parseHeights } from '../data/terrain.js';
-import { mastHeight, USUAL_MAST } from '../data/lamps.js';
 import { createTiling, heightIn } from '../geo/grid.js';
-import { lonLatToUtm } from '../geo/projection.js';
 
 async function get(url, read) {
   const response = await fetch(url);
@@ -49,7 +47,8 @@ export function parseGround(buffer, index, frame, kx, ky) {
  *   roads       [{ kind, name, bridge, points: [[x, y, z], ...] }] in the viewer's frame
  *   heightAt    (x, z) -> metres above sea level
  *   bounds      { west, south, east, north } in UTM metres
- *   lamps       { count, x, y, z, mast }
+ *   lamps       { count, x, y, z, mast, angles, ringReach, rings }: `rings` has, for each lamp,
+ *               how far its light gets in each of `angles` directions, in 255ths of `ringReach`
  */
 export async function loadWorld({ base, overlays, manifest, frame, around, reach = 1 }) {
   const index = await json(`${base}groundmesh/index.json`);
@@ -84,18 +83,33 @@ export async function loadWorld({ base, overlays, manifest, frame, around, reach
   const { size, offset } = index;
   const bounds = { west: Math.min(...xs) * size + offset, south: Math.min(...ys) * size + offset, east: (Math.max(...xs) + 1) * size + offset, north: (Math.max(...ys) + 1) * size + offset };
 
-  const lights = await json(`${overlays}lights.geojson`);
-  const lamps = { x: [], y: [], z: [], mast: [] };
-  for (const feature of lights.features) {
-    const [east, north] = lonLatToUtm(...feature.geometry.coordinates);
-    if (east < bounds.west || east > bounds.east || north < bounds.south || north > bounds.north) continue;
-    const [x, z] = frame.toLocal(east, north);
+  // The lamps of these squares, each with its ring of distances to the buildings around it.
+  const { file } = manifest.lamps;
+  const table = await bytes(base + file);
+  const head = new DataView(table);
+  const all = head.getUint32(0, true);
+  const angles = head.getUint32(4, true);
+  const ringReach = head.getFloat32(8, true);
+  const places = new Float32Array(table, 12, all * 3);
+  const allRings = new Uint8Array(table, 12 + all * 12, all * angles);
+  const [left, bottom] = frame.toLocal(bounds.west, bounds.south);
+  const [right, top] = frame.toLocal(bounds.east, bounds.north);
+  const inside = [];
+  for (let i = 0; i < all; i++) {
+    const x = places[i * 3];
+    const z = places[i * 3 + 1];
+    if (x >= left && x <= right && z >= top && z <= bottom) inside.push(i);
+  }
+  const lamps = { count: inside.length, x: [], y: [], z: [], mast: [], angles, ringReach, rings: new Uint8Array(Math.max(1, inside.length) * angles) };
+  inside.forEach((i, k) => {
+    const x = places[i * 3];
+    const z = places[i * 3 + 1];
     lamps.x.push(x);
     lamps.z.push(z);
     lamps.y.push(heightAt(x, z));
-    lamps.mast.push(mastHeight(feature.properties?.type) ?? USUAL_MAST);
-  }
-  lamps.count = lamps.x.length;
+    lamps.mast.push(places[i * 3 + 2]);
+    lamps.rings.set(allRings.subarray(i * angles, (i + 1) * angles), k * angles);
+  });
 
   return { ground, roads, heightAt, bounds, lamps };
 }

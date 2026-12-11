@@ -60,15 +60,19 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
   `scripts/build_ground_vectors.py` from the same OpenStreetMap ways as the ground images
   (`public/data/groundmesh/`). Each square also gets its roads as centre lines with their
   class, width and name, which the autopilot follows.
-- The municipality's street lamps are lights: the 160 nearest the car are lit at a time, with
-  three's clustered lighting. They cast no shadows, so their light passes through buildings.
-- The frame goes through screen-space reflections, ambient occlusion and bloom. Keys 1 to 4
-  switch reflections, occlusion, bloom and the wet ground on and off, to compare.
+- The municipality's street lamps light the ground, the walls and the car, all 28,400 of them,
+  and a building stops their light. There are no shadow maps for it: `scripts/build_lamp_light.py`
+  measures, for every lamp, how far it is to the first building in each of 128 directions
+  (`public/data/lamps/lamps.bin`, 4 MB), and the materials work the light out from that. It is a
+  shadow in plan: only buildings cast one, whatever the heights, and light gets 3 m into a
+  footprint, since a wall as drawn can stand that far behind it. Key L swaps this for three's
+  own lights on the 160 nearest lamps, which shine through buildings, to compare.
+- The frame goes through screen-space reflections, ambient occlusion and bloom. Keys 1 to 5
+  switch reflections, occlusion, bloom, the wet ground and the smoothing of edges on and off.
 - The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
 
 Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.
-`?at=longitude,latitude` starts elsewhere, `?road=Name` on a road of that name near there, `?lights=plain` uses three's
-ordinary lights (24 lamps lit) in place of the clustered ones.
+`?at=longitude,latitude` starts elsewhere, `?road=Name` on a road of that name near there, `?lamps=lights` starts with three's lights.
 
 The ground is built for every square of the terrain (`uv run scripts/build_ground_vectors.py
 --all`, after `npm run data:fetch` for the OpenStreetMap ways); the page loads the nine around
