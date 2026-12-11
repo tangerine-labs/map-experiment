@@ -266,6 +266,23 @@ def polygons_only(geometry) -> shapely.Geometry:
 
 def triangles(shape, west: float, south: float, size: float, spacing: float) -> np.ndarray:
     """`shape` as triangles, cut along the terrain's sample lines: (n, 3, 2) east and north."""
+    whole, cut = cells_of(shape, west, south, size, spacing)
+    iy, ix = np.nonzero(whole)
+    return np.concatenate([squares(ix, iy, np.ones(len(ix), int), west, south, spacing), cut])
+
+
+def squares(ix, iy, cells, west: float, south: float, spacing: float) -> np.ndarray:
+    """Two triangles for each square of `cells` cells a side whose south-west cell is ix, iy: (n, 3, 2)."""
+    x0, y0 = west + ix * spacing, south + iy * spacing
+    x1, y1 = x0 + cells * spacing, y0 + cells * spacing
+    a = np.stack([np.column_stack([x0, y0]), np.column_stack([x1, y0]), np.column_stack([x1, y1])], axis=1)
+    b = np.stack([np.column_stack([x0, y0]), np.column_stack([x1, y1]), np.column_stack([x0, y1])], axis=1)
+    return np.concatenate([a, b]).reshape(-1, 3, 2)
+
+
+def cells_of(shape, west: float, south: float, size: float, spacing: float) -> tuple[np.ndarray, np.ndarray]:
+    """The cells between the terrain's samples that lie wholly in `shape`, as (n, n) from the
+    south-west, and the rest of the shape as triangles cut along the cells' edges: (m, 3, 2)."""
     n = round(size / spacing)
     edges = np.arange(n + 1) * spacing
     xs, ys = np.meshgrid(west + edges[:-1], south + edges[:-1])
@@ -276,12 +293,6 @@ def triangles(shape, west: float, south: float, size: float, spacing: float) -> 
     cut = touched & ~whole
 
     out = []
-    if whole.any():
-        x0, y0 = xs.ravel()[whole], ys.ravel()[whole]
-        x1, y1 = x0 + spacing, y0 + spacing
-        a = np.stack([np.column_stack([x0, y0]), np.column_stack([x1, y0]), np.column_stack([x1, y1])], axis=1)
-        b = np.stack([np.column_stack([x0, y0]), np.column_stack([x1, y1]), np.column_stack([x0, y1])], axis=1)
-        out += [a, b]
     if cut.any():
         pieces = shapely.intersection(shape, cells[cut])
         pieces = shapely.get_parts(pieces)
@@ -295,7 +306,74 @@ def triangles(shape, west: float, south: float, size: float, spacing: float) -> 
             clockwise = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] < 0
             coords[clockwise] = coords[clockwise][:, ::-1]
             out.append(coords)
-    return np.concatenate(out) if out else np.zeros((0, 3, 2))
+    return whole.reshape(n, n), np.concatenate(out) if out else np.zeros((0, 3, 2))
+
+
+FLAT = 0.03  # metres the ground may differ from the two triangles that stand in for a square of it
+LARGEST = 32  # cells along the side of the largest such square
+
+
+def merge_flat(wholes: dict[int, np.ndarray], heights: np.ndarray) -> tuple[dict[int, list], np.ndarray]:
+    """Draw flat ground with fewer triangles.
+
+    `wholes` is, for each kind, the cells that lie wholly in it; `heights` the terrain's
+    samples at the cells' corners, from the south-west. A square of 2, 4, ... LARGEST
+    cells a side that is all of one kind, and whose samples all lie within FLAT of the
+    two triangles across it, is drawn as those two triangles. Returns for each kind its
+    squares as [(ix, iy, cells), ...] in arrays, and the heights to use at the corners:
+    where the side of a square passes a sample, the sample is moved onto the side, so
+    that the smaller squares along it meet it without a gap.
+    """
+    n = next(iter(wholes.values())).shape[0] if wholes else 0
+    levels = []
+    size = 2
+    while size <= LARGEST and size <= n:
+        levels.append(size)
+        size *= 2
+    # Bottom up: which squares of each size are of one kind and flat.
+    fits = {}
+    for kind, whole in wholes.items():
+        below = whole
+        for s in levels:
+            m = n // s
+            k = np.arange(s + 1) / s
+            j, i = np.meshgrid(k, k, indexing="ij")  # j north, i east, as shares of the square
+            block = np.lib.stride_tricks.sliding_window_view(heights, (s + 1, s + 1))[: m * s : s, : m * s : s]
+            h00, hs0, h0s, hss = (block[:, :, a, b][:, :, None, None] for a, b in ((0, 0), (0, s), (s, 0), (s, s)))
+            lower = h00 + (hs0 - h00) * i + (hss - hs0) * j  # the triangle south-east of the diagonal
+            upper = h00 + (h0s - h00) * j + (hss - h0s) * i
+            flat = (np.abs(block - np.where(j <= i, lower, upper)) <= FLAT / 2).all(axis=(2, 3))
+            half = below.shape[0] // 2 * 2
+            quads = below[:half, :half].reshape(half // 2, 2, half // 2, 2).all(axis=(1, 3))[:m, :m]
+            below = quads & flat
+            fits[kind, s] = below
+    # Top down: the largest square that fits is the one drawn.
+    out = {kind: [] for kind in wholes}
+    moved = heights.copy()
+    fixed = np.zeros(heights.shape, bool)
+    taken = {kind: np.zeros((n, n), bool) for kind in wholes}
+    for s in reversed(levels):
+        for kind in wholes:
+            fit = fits[kind, s]
+            covered = taken[kind][: fit.shape[0] * s, : fit.shape[1] * s].reshape(fit.shape[0], s, fit.shape[1], s).any(axis=(1, 3))
+            iy, ix = np.nonzero(fit & ~covered)
+            if not len(ix):
+                continue
+            out[kind].append((ix * s, iy * s, np.full(len(ix), s)))
+            for y, x in zip(iy * s, ix * s):
+                taken[kind][y : y + s, x : x + s] = True
+                t = np.arange(1, s) / s
+                # Each side, from one corner to the other, and the samples it passes.
+                for (r0, c0), (r1, c1) in (((y, x), (y, x + s)), ((y + s, x), (y + s, x + s)), ((y, x), (y + s, x)), ((y, x + s), (y + s, x + s))):
+                    rows = np.linspace(r0, r1, s + 1).astype(int)[1:-1]
+                    columns = np.linspace(c0, c1, s + 1).astype(int)[1:-1]
+                    free = ~fixed[rows, columns]
+                    moved[rows[free], columns[free]] = (moved[r0, c0] + (moved[r1, c1] - moved[r0, c0]) * t)[free]
+                    fixed[rows, columns] = True
+    for kind, whole in wholes.items():
+        iy, ix = np.nonzero(whole & ~taken[kind])
+        out[kind].append((ix, iy, np.ones(len(ix), int)))
+    return out, moved
 
 
 def road_lines(elements) -> tuple[np.ndarray, list[dict]]:
@@ -391,9 +469,12 @@ def build_tile(kx, ky, terrain, ground, decks, profiles, road_tree, roads, facts
             meshes.append((kind, vertices, indices))
             counts[KINDS[kind]] = len(indices) // 3
 
-    for kind, shape in sorted(partition(*ground, box).items()):
-        if not shape.is_empty:
-            add(kind, *surface(triangles(shape, west, south, size, spacing), west, south, on_ground))
+    parts = {kind: cells_of(shape, west, south, size, spacing) for kind, shape in sorted(partition(*ground, box).items()) if not shape.is_empty}
+    merged, moved = merge_flat({kind: whole for kind, (whole, _) in parts.items()}, heights[::-1])
+    heights = moved[::-1]  # on_ground reads these from here on
+    for kind, (_, cut) in parts.items():
+        blocks = [squares(ix, iy, cells, west, south, spacing) for ix, iy, cells in merged[kind]]
+        add(kind, *surface(np.concatenate([*blocks, cut]), west, south, on_ground))
 
     # The bridges, each corner as high above the ground as the lidar has the deck.
     deck_tree, deck_shapes, deck_colours = decks
