@@ -35,26 +35,30 @@ export function parseGround(buffer, index, frame, kx, ky) {
       position[v * 3 + 1] = packed[v * 3 + 1] * index.yStep;
       position[v * 3 + 2] = z0 - packed[v * 3 + 2] * index.xzStep;
     }
-    meshes.push({ kind, position, index: new Uint32Array(buffer, at, indices) });
-    at += indices * 4;
+    const wide = vertices > 65536;
+    meshes.push({ kind, position, index: wide ? new Uint32Array(buffer, at, indices) : new Uint16Array(buffer, at, indices) });
+    at += Math.ceil((indices * (wide ? 4 : 2)) / 4) * 4;
   }
   return meshes;
 }
 
 /**
- * Everything of the squares the ground has been built for. Returns
+ * Everything of the squares around a point. Returns
  *
  *   ground      [{ kind, position, index }]
- *   roads       [{ kind, width, name, points: [[x, y, z], ...] }] in the viewer's frame
+ *   roads       [{ kind, name, bridge, points: [[x, y, z], ...] }] in the viewer's frame
  *   heightAt    (x, z) -> metres above sea level
  *   bounds      { west, south, east, north } in UTM metres
  *   lamps       { count, x, y, z, mast }
  */
-export async function loadWorld({ base, overlays, manifest, frame }) {
+export async function loadWorld({ base, overlays, manifest, frame, around, reach = 1 }) {
   const index = await json(`${base}groundmesh/index.json`);
   const tiling = createTiling(manifest.terrain);
   const { samples, path } = manifest.terrain.tiles;
-  const squares = index.tiles.map((tile) => tile.square);
+  // The square `around` (a UTM point) lies in, and those up to `reach` squares from it.
+  const [cx, cy] = tiling.squareAt(...around);
+  const squares = index.tiles.filter(([kx, ky]) => Math.abs(kx - cx) <= reach && Math.abs(ky - cy) <= reach);
+  if (!squares.length) throw new Error('There is no ground built there');
 
   const grids = new Map();
   const ground = [];

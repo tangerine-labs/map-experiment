@@ -350,7 +350,7 @@ async function start() {
 
   const manifest = await loadManifest(DATA);
   const frame = createFrame(manifest.origin);
-  const world = await loadWorld({ base: DATA, overlays: OVERLAYS, manifest, frame });
+  const world = await loadWorld({ base: DATA, overlays: OVERLAYS, manifest, frame, around: frame.toUtm(...frame.lonLatToLocal(...START)) });
 
   const scene = new Scene();
   scene.fog = new FogExp2(FOG, 0.0045);

@@ -67,11 +67,13 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
 - The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
 
 Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.
-`?at=longitude,latitude` starts elsewhere inside the nine squares, `?lights=plain` uses three's
+`?at=longitude,latitude` starts elsewhere, `?road=Name` on a road of that name near there, `?lights=plain` uses three's
 ordinary lights (24 lamps lit) in place of the clustered ones.
 
-More squares: `uv run scripts/build_ground_vectors.py --around 12.5912,55.6797 --reach 1`
-(needs `npm run data:fetch` first, for the OpenStreetMap ways).
+The ground is built for every square of the terrain (`uv run scripts/build_ground_vectors.py
+--all`, after `npm run data:fetch` for the OpenStreetMap ways); the page loads the nine around
+where it starts. Bridges are their own meshes, at the height the lidar has their decks. The
+files hold only what the page reads.
 
 ## How it is put together
 

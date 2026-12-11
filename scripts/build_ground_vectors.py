@@ -34,8 +34,12 @@ Output, per square kilometre of the terrain's grid:
 A .bin file is little-endian:
   uint32  number of kinds, K
   K times: uint32 kind (index into "kinds" of index.json), uint32 vertices, uint32 indices
-  then for each kind in turn: its vertices as int16 x, y, z and its indices as uint32,
+  then for each kind in turn: its vertices as int16 x, y, z and its indices, as uint16
+  where the kind has no more than 65536 vertices and as uint32 where it has more,
   each block padded to a multiple of 4 bytes.
+
+The files hold what the pages read and no more: of a road its class, its name, whether
+it is on a bridge and its line.
 A vertex is x metres east and z metres north of the square's south-west corner, in
 steps of 1/32 m, and y metres above sea level in steps of 1/100 m.
 
@@ -413,7 +417,8 @@ def pack(meshes: list[tuple[int, np.ndarray, np.ndarray]]) -> bytes:
     for _, vertices, indices in meshes:
         data = vertices.astype("<i2").tobytes()
         blocks.append(data + b"\0" * (-len(data) % 4))
-        blocks.append(indices.astype("<u4").tobytes())
+        data = indices.astype("<u2" if len(vertices) <= 65536 else "<u4").tobytes()
+        blocks.append(data + b"\0" * (-len(data) % 4))
     return b"".join(blocks)
 
 
@@ -507,8 +512,9 @@ def build_tile(kx, ky, terrain, ground, decks, profiles, road_tree, roads, facts
             xy = shapely.get_coordinates(part)
             ys = (on_deck if facts[i].get("bridge") else on_ground)(xy[:, 0], xy[:, 1])
             points = np.column_stack([xy[:, 0] - west, ys, xy[:, 1] - south])
-            ways.append({**facts[i], "points": np.round(points, 2).tolist()})
-    (OUT / f"{name}.json").write_text(json.dumps({"square": [kx, ky], "roads": ways}, separators=(",", ":")))
+            kept = {key: facts[i][key] for key in ("kind", "name", "bridge") if key in facts[i]}
+            ways.append({**kept, "points": np.round(points, 2).tolist()})
+    (OUT / f"{name}.json").write_text(json.dumps({"roads": ways}, separators=(",", ":"), ensure_ascii=False))
     return {"square": [kx, ky], "bytes": len(data), "triangles": counts, "roads": len(ways)}
 
 
@@ -547,13 +553,15 @@ def main() -> None:
 
     OUT.mkdir(parents=True, exist_ok=True)
     index_path = OUT / "index.json"
-    built = {tuple(t["square"]): t for t in json.loads(index_path.read_text())["tiles"]} if index_path.exists() else {}
+    built = {tuple(square) for square in json.loads(index_path.read_text())["tiles"]} if index_path.exists() else set()
+    total = 0
     for kx, ky in squares:
         t0 = time.time()
         tile = build_tile(kx, ky, terrain, ground, decks, profiles, road_tree, roads, facts)
         if tile is None:
             continue
-        built[kx, ky] = tile
+        built.add((kx, ky))
+        total += tile["bytes"]
         print(f"{kx}_{ky}: {sum(tile['triangles'].values())} triangles, {tile['bytes'] / 1e6:.2f} MB, {tile['roads']} roads, {time.time() - t0:.1f} s")
 
     index = {
@@ -565,10 +573,10 @@ def main() -> None:
         "yStep": Y_STEP,
         "path": "groundmesh/{east}_{north}.bin",
         "roads": "groundmesh/{east}_{north}.json",
-        "tiles": [built[key] for key in sorted(built)],
+        "tiles": sorted(built),
     }
     index_path.write_text(json.dumps(index, separators=(",", ":")))
-    print(f"{len(built)} squares in {index_path}")
+    print(f"{len(built)} squares in {index_path}; {total / 1e6:.0f} MB of triangles written")
 
 
 if __name__ == "__main__":
