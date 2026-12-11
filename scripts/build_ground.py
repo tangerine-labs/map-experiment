@@ -289,8 +289,17 @@ def land_polygons(coastlines: np.ndarray, box: shapely.Polygon) -> np.ndarray:
     return faces[is_land]
 
 
-def shapes():
-    """Everything to draw, in drawing order: polygons in EPSG:25832 and a colour index for each."""
+def on_bridge(tags) -> bool:
+    """Whether an element is carried by a bridge, or is the outline of one."""
+    return tags.get("man_made") == "bridge" or (("highway" in tags or "railway" in tags) and bridge_layer(tags) > 0)
+
+
+def shapes(part: str = "all"):
+    """Everything to draw, in drawing order: polygons in EPSG:25832 and a colour index for each.
+
+    `part` is "all", or "ground" for what lies on the ground alone, or "decks" for
+    what is on a bridge alone; the decks come without the land.
+    """
     elements = load_elements()
     geometries, colours, widths, orders, coast = [], [], [], [], []
     for element in elements:
@@ -300,6 +309,8 @@ def shapes():
                 coast.append(way)
             continue
         if (drawn := classify(element)) is None:
+            continue
+        if part != "all" and on_bridge(tags) != (part == "decks"):
             continue
         colour, width, order = drawn
         geometry = area(element) if width is None else line(element.get("geometry"))
@@ -320,6 +331,10 @@ def shapes():
     geometries[~lines] = shapely.buffer(shapely.make_valid(geometries[~lines]), 0)
     drawable = ~shapely.is_empty(geometries)
     geometries, colours, orders = geometries[drawable], np.array(colours)[drawable], [order for order, keep in zip(orders, drawable) if keep]
+
+    if part == "decks":
+        drawing_order = sorted(range(len(orders)), key=orders.__getitem__)
+        return geometries[drawing_order], np.array(colours, np.uint8)[drawing_order]
 
     west, south, east, north = AREA_UTM
     m = COAST_MARGIN

@@ -31,6 +31,7 @@ import {
   PerspectiveCamera,
   PMREMGenerator,
   PointLight,
+  Raycaster,
   RenderPipeline,
   Scene,
   SphereGeometry,
@@ -97,8 +98,22 @@ function groundMaterial({ colour, roughness: dry, wet }) {
   return material;
 }
 
+// A bridge's deck is made of what the ground of its kind is; it is seen from below
+// too, and where it meets the ground at its ends the deck is what is drawn.
+function deckMaterial(spec) {
+  const material = groundMaterial(spec);
+  material.side = material.shadowSide = DoubleSide;
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = material.polygonOffsetUnits = -2;
+  return material;
+}
+
+/** Draws the ground and returns the meshes of the bridges, which are driven on. */
 function addGround(scene, ground) {
   const materials = Object.fromEntries(Object.entries(GROUND).map(([kind, spec]) => [kind, groundMaterial(spec)]));
+  for (const [kind, spec] of Object.entries(GROUND)) materials[`deck_${kind}`] = deckMaterial(spec);
+  materials.deck_side = deckMaterial({ colour: '#4a4844', roughness: 0.85, wet: false });
+  const decks = [];
   for (const { kind, position, index } of ground) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(position, 3));
@@ -106,8 +121,13 @@ function addGround(scene, ground) {
     geometry.computeVertexNormals();
     const mesh = new Mesh(geometry, materials[kind]);
     mesh.receiveShadow = true;
+    if (kind.startsWith('deck_')) {
+      mesh.castShadow = true;
+      if (kind !== 'deck_side') decks.push(mesh);
+    }
     scene.add(mesh);
   }
+  return decks;
 }
 
 async function addBuildings(scene, manifest, frame, [x, z]) {
@@ -334,10 +354,12 @@ async function start() {
   const scene = new Scene();
   scene.fog = new FogExp2(FOG, 0.0045);
   createSky(scene, renderer);
-  addGround(scene, world.ground);
+  const decks = addGround(scene, world.ground);
   const lamps = createLamps(scene, world.lamps);
 
-  const route = longestRoad(world.roads, frame.lonLatToLocal(...START));
+  // ?road=Knippelsbro starts on the longest stretch of that name, bridge or not.
+  const named = world.roads.filter((road) => road.name === query.get('road') && road.points.length > 2).sort((a, b) => b.points.length - a.points.length)[0];
+  const route = named ? { road: named } : longestRoad(world.roads, frame.lonLatToLocal(...START));
   const from = route.road.points[Math.floor(route.road.points.length / 2)];
   const tiles = await addBuildings(scene, manifest, frame, [from[0], from[2]]);
 
@@ -352,6 +374,7 @@ async function start() {
   const moonFrom = new Vector3(-0.45, 0.6, 0.35).normalize().multiplyScalar(400);
 
   const car = createCar(scene);
+  car.position.y = from[1]; // on the road it starts on, which may be a bridge
   const camera = new PerspectiveCamera(58, 1, 0.3, 5000);
 
   // --- The frame: the scene, then what is worked out from the picture of it ---
@@ -423,6 +446,19 @@ async function start() {
   addEventListener('keyup', (event) => keys.delete(event.code));
   const held = (...codes) => codes.some((code) => keys.has(code));
 
+  // What the car stands on: the ground, or a bridge's deck if one is over the
+  // ground there and no more than a step above where the car is.
+  const ray = new Raycaster();
+  const down = new Vector3(0, -1, 0);
+  const STEP = 1.2;
+  function surfaceAt(x, z, from) {
+    const ground = world.heightAt(x, z);
+    ray.set(new Vector3(x, Math.max(from, ground) + STEP, z), down);
+    ray.far = STEP + 4;
+    const hit = ray.intersectObjects(decks, false)[0];
+    return hit ? Math.max(ground, hit.point.y) : ground;
+  }
+
   const state = { x: from[0], z: from[2], heading: 0, speed: 0, steer: 0, along: 0, direction: 1 };
   // Where the autopilot is on its road: the index of the point it is heading for.
   let road = route.road;
@@ -469,8 +505,8 @@ async function start() {
 
     const cos = Math.cos(state.heading);
     const sin = Math.sin(state.heading);
-    const y = world.heightAt(state.x, state.z);
-    const pitch = Math.atan2(world.heightAt(state.x + cos * 1.35, state.z + sin * 1.35) - world.heightAt(state.x - cos * 1.35, state.z - sin * 1.35), 2.7);
+    const y = surfaceAt(state.x, state.z, car.position.y);
+    const pitch = Math.atan2(surfaceAt(state.x + cos * 1.35, state.z + sin * 1.35, y) - surfaceAt(state.x - cos * 1.35, state.z - sin * 1.35, y), 2.7);
     car.position.set(state.x, y, state.z);
     car.rotation.set(0, -state.heading, pitch, 'YZX');
   }

@@ -11,8 +11,19 @@ build_ground.PALETTE). The shapes are cut along the lines of the terrain's heigh
 samples and each corner takes the terrain's height, so the ground follows the terrain
 as closely as the terrain's own mesh does.
 
+What OpenStreetMap says is on a bridge is not part of the ground: the ground goes on
+under it. A bridge is its own meshes, the kinds "deck_road", "deck_path" and so on, and
+"deck_side" for its edge. A deck's height is measured: the terrain's plus what the lidar
+surface model has above the terrain there (the cache of scripts/build_buildings.py).
+For a road or path on a bridge that is read along its centre line: every 2 m the height
+that 35 in 100 of the samples across the deck are under, which leaves out cars, railings
+and towers, then evened out along the bridge. A deck is level across, and what is within
+15 m of such a line takes its height. A bridge with no road on it, a railway's, is read
+sample by sample. Where one bridge crosses over another, both get the upper one's height.
+
 Input:
   data/raw/osm/ground_{row}_{col}.json     OpenStreetMap ways and relations (scripts/fetch_osm.py)
+  data/raw/dhm/ndsm_{east}_{north}.npz     lidar surface above terrain at 1 m (scripts/build_buildings.py)
   public/data/terrain/{east}_{north}.bin   the terrain's kilometre tiles (scripts/build_heights.py)
 
 Output, per square kilometre of the terrain's grid:
@@ -38,19 +49,29 @@ import json
 import time
 
 import numpy as np
+import rasterio.features
 import shapely
 from pyproj import Transformer
+from rasterio.transform import from_origin
 
 import build_ground
 from build_ground import HIGHWAYS, PALETTE, bridge_layer, classify, line, load_elements, to_utm
-from common import ROOT
+from common import RAW, ROOT
 
 PUBLIC = ROOT / "public" / "data"
 OUT = PUBLIC / "groundmesh"
 
 XZ_STEP = 1 / 32  # metres
 Y_STEP = 1 / 100
-KINDS = list(PALETTE)
+GROUND_KINDS = list(PALETTE)
+KINDS = GROUND_KINDS + [f"deck_{kind}" for kind in GROUND_KINDS] + ["deck_side"]
+DECK = len(GROUND_KINDS)  # a deck's kind is this much above its surface's
+DECK_SIDE = KINDS.index("deck_side")
+
+DECK_WINDOW = 3  # metres to each side that a deck's height is taken over
+DECK_SHARE = 35  # the percentile of the lidar samples in the window that is the deck
+DECK_DEPTH = 0.8  # metres the edge of a deck hangs down
+DECK_PAD = 8  # metres around a square that the lidar is read for
 
 
 def terrain_layout() -> dict:
@@ -80,7 +101,137 @@ def height_at(heights: np.ndarray, spacing: float, x: np.ndarray, north_down: np
     return top * (1 - fr) + bottom * fr
 
 
-def partition(tree, geometries, colours, box) -> dict[int, shapely.Geometry]:
+class Lidar:
+    """The lidar surface's height above the terrain at any point, from the cached tiles."""
+
+    def __init__(self):
+        self.tiles = {}
+
+    def tile(self, kx: int, ky: int) -> np.ndarray | None:
+        if (kx, ky) not in self.tiles:
+            path = RAW / "dhm" / f"ndsm_{kx * 1000}_{ky * 1000}.npz"
+            self.tiles[kx, ky] = np.load(path)["cm"] if path.exists() else None
+        return self.tiles[kx, ky]
+
+    def at(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
+        """Metres above the terrain; nan where there is no tile."""
+        out = np.full(east.shape, np.nan, np.float32)
+        kx, ky = np.floor(east / 1000).astype(int), np.floor(north / 1000).astype(int)
+        for x, y in set(zip(kx.ravel().tolist(), ky.ravel().tolist())):
+            tile = self.tile(x, y)
+            if tile is None:
+                continue
+            here = (kx == x) & (ky == y)
+            column = np.clip((east[here] - x * 1000).astype(int), 0, 999)
+            row = np.clip((y * 1000 + 1000 - north[here]).astype(int), 0, 999)
+            out[here] = tile[row, column] / 100
+        return out
+
+
+class Profiles:
+    """The height above the terrain along every road and path that is on a bridge."""
+
+    STEP = 2.0  # metres between the places a deck is read
+    REACH = 15.0  # metres from a centre line that its height holds
+
+    def __init__(self, lines: np.ndarray, widths: list[float], lidar: Lidar):
+        self.lines = lines
+        self.tree = shapely.STRtree(lines)
+        self.stations, self.heights = [], []
+        for way, width in zip(lines, widths):
+            length = way.length
+            stations = np.linspace(0, length, max(2, int(np.ceil(length / self.STEP)) + 1))
+            centre = shapely.get_coordinates(shapely.line_interpolate_point(way, stations))
+            ahead = shapely.get_coordinates(shapely.line_interpolate_point(way, np.minimum(stations + 0.5, length)))
+            behind = shapely.get_coordinates(shapely.line_interpolate_point(way, np.maximum(stations - 0.5, 0)))
+            along = ahead - behind
+            along /= np.maximum(np.hypot(along[:, 0], along[:, 1]), 1e-9)[:, None]
+            across = np.column_stack([-along[:, 1], along[:, 0]])
+            offsets = np.arange(-width / 2, width / 2 + 0.01, 1.0)
+            shifts = np.array([-1.0, 0.0, 1.0])
+            points = centre[:, None, None, :] + across[:, None, None, :] * offsets[None, :, None, None] + along[:, None, None, :] * shifts[None, None, :, None]
+            samples = lidar.at(points[..., 0], points[..., 1]).reshape(len(stations), -1)
+            samples[np.isnan(samples).all(axis=1)] = 0
+            heights = np.nanpercentile(samples, DECK_SHARE, axis=1)
+            # Evened out along the bridge: what stands out over a few metres is not the deck.
+            padded = np.pad(heights, 3, mode="edge")
+            heights = np.median(np.lib.stride_tricks.sliding_window_view(padded, 7), axis=1)
+            padded = np.pad(heights, 2, mode="edge")
+            heights = np.lib.stride_tricks.sliding_window_view(padded, 5).mean(axis=1)
+            self.stations.append(stations)
+            self.heights.append(heights)
+
+    def at(self, east: np.ndarray, north: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The height above the terrain of the decks near each point, and how far the nearest centre line is.
+
+        Every centre line within REACH counts, the nearer the more, so the lanes and
+        cycle tracks of one bridge make one even deck.
+        """
+        shape = east.shape
+        east, north = east.ravel(), north.ravel()
+        height = np.zeros(east.shape)
+        weight = np.zeros(east.shape)
+        distance = np.full(east.shape, np.inf)
+        if len(self.lines) and east.size:
+            points = shapely.points(east, north)
+            point, way = self.tree.query(points, predicate="dwithin", distance=self.REACH)
+            apart = shapely.distance(points[point], self.lines[way])
+            along = shapely.line_locate_point(self.lines[way], points[point])
+            high = np.zeros(len(point))
+            for i in np.unique(way):
+                here = way == i
+                high[here] = np.interp(along[here], self.stations[i], self.heights[i])
+            share = (1 - apart / self.REACH) ** 2 + 1e-6
+            np.add.at(height, point, high * share)
+            np.add.at(weight, point, share)
+            np.minimum.at(distance, point, apart)
+        return (height / np.maximum(weight, 1e-9)).reshape(shape), distance.reshape(shape)
+
+
+class Decks:
+    """How far above the terrain the bridges of one square are, from the lidar surface model."""
+
+    def __init__(self, shape, west: float, south: float, size: float):
+        self.west, self.north = int(np.floor(west)) - DECK_PAD, int(np.ceil(south + size)) + DECK_PAD
+        n = int(np.ceil(size)) + 2 * DECK_PAD
+        above = np.zeros((n, n), np.float32)
+        for kx in range(self.west // 1000, (self.west + n) // 1000 + 1):
+            for ky in range((self.north - n) // 1000, self.north // 1000 + 1):
+                path = RAW / "dhm" / f"ndsm_{kx * 1000}_{ky * 1000}.npz"
+                if not path.exists():
+                    continue
+                tile = np.load(path)["cm"].astype(np.float32) / 100
+                # The part of the tile that lies in the window, in rows and columns of each.
+                c0, c1 = max(self.west, kx * 1000), min(self.west + n, kx * 1000 + 1000)
+                r0, r1 = max(self.north - n, ky * 1000), min(self.north, ky * 1000 + 1000)
+                if c0 >= c1 or r0 >= r1:
+                    continue
+                above[self.north - r1 : self.north - r0, c0 - self.west : c1 - self.west] = tile[ky * 1000 + 1000 - r1 : ky * 1000 + 1000 - r0, c0 - kx * 1000 : c1 - kx * 1000]
+        self.mask(above, shape, n)
+
+    def mask(self, above, shape, n):
+        mask = rasterio.features.rasterize([(shape, 1)], out_shape=(n, n), transform=from_origin(self.west, self.north, 1, 1), all_touched=True).astype(bool)
+        on_deck = np.where(mask, above, np.nan)
+        w = DECK_WINDOW
+        padded = np.pad(on_deck, w, constant_values=np.nan)
+        rows, columns = np.nonzero(np.any(np.lib.stride_tricks.sliding_window_view(np.pad(mask, w), (2 * w + 1, 2 * w + 1)), axis=(2, 3)))
+        self.above = np.zeros((n, n), np.float32)
+        if len(rows):
+            windows = np.lib.stride_tricks.sliding_window_view(padded, (2 * w + 1, 2 * w + 1))[rows, columns].reshape(len(rows), -1)
+            self.above[rows, columns] = np.nanpercentile(windows, DECK_SHARE, axis=1)
+
+    def at(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
+        """Metres above the terrain at points in EPSG:25832, between the pixels' centres."""
+        n = self.above.shape[0]
+        column = np.clip(east - self.west - 0.5, 0, n - 1.001)
+        row = np.clip(self.north - north - 0.5, 0, n - 1.001)
+        c, r = np.floor(column).astype(int), np.floor(row).astype(int)
+        fc, fr = column - c, row - r
+        a = self.above
+        return (a[r, c] * (1 - fc) + a[r, c + 1] * fc) * (1 - fr) + (a[r + 1, c] * (1 - fc) + a[r + 1, c + 1] * fc) * fr
+
+
+def partition(tree, geometries, colours, box, sea: bool = True) -> dict[int, shapely.Geometry]:
     """What is seen of each kind inside `box` once everything is drawn in order: kind -> polygons."""
     inside = np.sort(tree.query(box, predicate="intersects"))
     # Neighbours in the drawing order of one kind are one shape.
@@ -102,9 +253,9 @@ def partition(tree, geometries, colours, box) -> dict[int, shapely.Geometry]:
             seen.setdefault(kind, []).append(visible)
         covered = shapely.union(covered, shape)
     # What nothing covers is the sea, as in the images.
-    sea = shapely.difference(box, covered)
-    if not sea.is_empty:
-        seen.setdefault(KINDS.index("water"), []).append(sea)
+    open_sea = shapely.difference(box, covered) if sea else shapely.Polygon()
+    if not open_sea.is_empty:
+        seen.setdefault(KINDS.index("water"), []).append(open_sea)
     return {kind: polygons_only(shapely.union_all(parts)) for kind, parts in seen.items()}
 
 
@@ -188,7 +339,40 @@ def pack(meshes: list[tuple[int, np.ndarray, np.ndarray]]) -> bytes:
     return b"".join(blocks)
 
 
-def build_tile(kx, ky, terrain, tree, geometries, colours, road_tree, roads, facts) -> dict | None:
+def surface(tris: np.ndarray, west: float, south: float, height) -> tuple[np.ndarray, np.ndarray]:
+    """Triangles in the plane as packed vertices and indices; `height(east, north)` gives each corner's."""
+    points = tris.reshape(-1, 2)
+    x = np.round((points[:, 0] - west) / XZ_STEP).astype(np.int64)
+    z = np.round((points[:, 1] - south) / XZ_STEP).astype(np.int64)
+    unique, indices = np.unique(x * 100000 + z, return_inverse=True)
+    ux, uz = unique // 100000, unique % 100000
+    y = height(west + ux * XZ_STEP, south + uz * XZ_STEP)
+    faces = indices.reshape(-1, 3)
+    faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
+    return np.column_stack([ux, np.round(y / Y_STEP), uz]), faces.ravel()
+
+
+def deck_sides(outline, box, west: float, south: float, height) -> tuple[np.ndarray, np.ndarray] | None:
+    """The edge of the decks inside `box` as a wall hanging down from it."""
+    edges = shapely.segmentize(shapely.intersection(outline, box), 2.0)
+    vertices, faces = [], []
+    for part in shapely.get_parts(edges):
+        if part.geom_type != "LineString":
+            continue
+        xy = shapely.get_coordinates(part)
+        top = height(xy[:, 0], xy[:, 1])
+        x, z = (xy[:, 0] - west) / XZ_STEP, (xy[:, 1] - south) / XZ_STEP
+        start = sum(len(v) for v in vertices)
+        vertices.append(np.column_stack([np.concatenate([x, x]), np.concatenate([top, top - DECK_DEPTH]) / Y_STEP, np.concatenate([z, z])]))
+        k = len(xy)
+        i = start + np.arange(k - 1)
+        faces.append(np.column_stack([i, i + 1, i + 1 + k, i, i + 1 + k, i + k]).ravel())
+    if not vertices:
+        return None
+    return np.round(np.concatenate(vertices)), np.concatenate(faces)
+
+
+def build_tile(kx, ky, terrain, ground, decks, profiles, road_tree, roads, facts) -> dict | None:
     tiles = terrain["tiles"]
     size, spacing, offset = tiles["size"], tiles["spacing"], terrain["offset"]
     heights = load_heights(terrain, kx, ky)
@@ -197,24 +381,38 @@ def build_tile(kx, ky, terrain, tree, geometries, colours, road_tree, roads, fac
     west, south = kx * size + offset, ky * size + offset
     box = shapely.box(west, south, west + size, south + size)
 
+    def on_ground(east, north):
+        return height_at(heights, spacing, east - west, south + size - north)
+
     meshes, counts = [], {}
-    for kind, shape in sorted(partition(tree, geometries, colours, box).items()):
-        if shape.is_empty:
-            continue
-        tris = triangles(shape, west, south, size, spacing)
-        if not len(tris):
-            continue
-        points = tris.reshape(-1, 2)
-        x = np.round((points[:, 0] - west) / XZ_STEP).astype(np.int64)
-        z = np.round((points[:, 1] - south) / XZ_STEP).astype(np.int64)
-        unique, indices = np.unique(x * 100000 + z, return_inverse=True)
-        ux, uz = unique // 100000, unique % 100000
-        y = height_at(heights, spacing, ux * XZ_STEP, size - uz * XZ_STEP)
-        vertices = np.column_stack([ux, np.round(y / Y_STEP), uz])
-        faces = indices.reshape(-1, 3)
-        faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
-        meshes.append((kind, vertices, faces.ravel()))
-        counts[KINDS[kind]] = len(faces)
+
+    def add(kind, vertices, indices):
+        if len(indices):
+            meshes.append((kind, vertices, indices))
+            counts[KINDS[kind]] = len(indices) // 3
+
+    for kind, shape in sorted(partition(*ground, box).items()):
+        if not shape.is_empty:
+            add(kind, *surface(triangles(shape, west, south, size, spacing), west, south, on_ground))
+
+    # The bridges, each corner as high above the ground as the lidar has the deck.
+    deck_tree, deck_shapes, deck_colours = decks
+    crossing = deck_tree.query(box, predicate="intersects")
+    on_deck = on_ground
+    if len(crossing):
+        whole = shapely.union_all(deck_shapes[crossing])
+        above = Decks(shapely.intersection(whole, box.buffer(DECK_PAD)), west, south, size)
+
+        def on_deck(east, north):
+            east, north = np.asarray(east, float), np.asarray(north, float)
+            height, distance = profiles.at(east, north)
+            return on_ground(east, north) + np.where(distance < Profiles.REACH, height, above.at(east, north))
+
+        for kind, shape in sorted(partition(*decks, box, sea=False).items()):
+            if not shape.is_empty:
+                add(DECK + kind, *surface(triangles(shape, west, south, size, spacing), west, south, on_deck))
+        if (sides := deck_sides(whole.boundary, box, west, south, on_deck)) is not None:
+            add(DECK_SIDE, *sides)
 
     name = f"{kx}_{ky}"
     data = pack(meshes)
@@ -226,7 +424,7 @@ def build_tile(kx, ky, terrain, tree, geometries, colours, road_tree, roads, fac
             if part.geom_type != "LineString" or part.length < 0.05:
                 continue
             xy = shapely.get_coordinates(part)
-            ys = height_at(heights, spacing, xy[:, 0] - west, south + size - xy[:, 1])
+            ys = (on_deck if facts[i].get("bridge") else on_ground)(xy[:, 0], xy[:, 1])
             points = np.column_stack([xy[:, 0] - west, ys, xy[:, 1] - south])
             ways.append({**facts[i], "points": np.round(points, 2).tolist()})
     (OUT / f"{name}.json").write_text(json.dumps({"square": [kx, ky], "roads": ways}, separators=(",", ":")))
@@ -255,10 +453,15 @@ def main() -> None:
         raise SystemExit("Say which squares: --around lon,lat or --all")
 
     started = time.time()
-    geometries, colours = build_ground.shapes()
-    tree = shapely.STRtree(geometries)
+    geometries, colours = build_ground.shapes("ground")
+    ground = (shapely.STRtree(geometries), geometries, colours)
+    deck_shapes, deck_colours = build_ground.shapes("decks")
+    decks = (shapely.STRtree(deck_shapes), deck_shapes, deck_colours)
     roads, facts = road_lines(load_elements())
     road_tree = shapely.STRtree(roads)
+    bridges = [i for i, fact in enumerate(facts) if fact.get("bridge")]
+    profiles = Profiles(roads[bridges], [facts[i]["width"] for i in bridges], Lidar())
+    print(f"{len(bridges)} stretches of road and path on bridges read from the lidar")
     print(f"shapes ready after {time.time() - started:.0f} s; {len(roads)} road centre lines")
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -266,7 +469,7 @@ def main() -> None:
     built = {tuple(t["square"]): t for t in json.loads(index_path.read_text())["tiles"]} if index_path.exists() else {}
     for kx, ky in squares:
         t0 = time.time()
-        tile = build_tile(kx, ky, terrain, tree, geometries, colours, road_tree, roads, facts)
+        tile = build_tile(kx, ky, terrain, ground, decks, profiles, road_tree, roads, facts)
         if tile is None:
             continue
         built[kx, ky] = tile
