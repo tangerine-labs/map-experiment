@@ -6,7 +6,7 @@
 //   arrows / WASD   drive          space  brake
 //   P               autopilot along the longest road
 //   C               camera: chase, bonnet, high
-//   1 2 3 4         reflections, occlusion, bloom, wet ground on and off
+//   1 2 3 4 5       reflections, occlusion, bloom, wet ground, smooth edges on and off
 //
 // ?lights=plain uses three's ordinary lights (fewer lamps lit) in place of the
 // clustered ones, ?lamps=N sets how many lamps are lit at a time.
@@ -40,12 +40,13 @@ import {
   Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import { attribute, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, velocity, vec3, vec4 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { createBuildingTiling } from '../data/buildings.js';
 import { loadManifest } from '../data/manifest.js';
 import { createFrame } from '../geo/projection.js';
@@ -379,12 +380,13 @@ async function start() {
 
   // --- The frame: the scene, then what is worked out from the picture of it ---
   const scenePass = pass(scene, camera);
-  scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), metalrough: vec2(metalness, roughness) }));
+  scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), metalrough: vec2(metalness, roughness), velocity }));
   const colour = scenePass.getTextureNode('output');
   const depth = scenePass.getTextureNode('depth');
   const packedNormal = scenePass.getTextureNode('normal');
   const normal = sample((uv) => unpackRGBToNormal(packedNormal.sample(uv)));
   const metalRough = scenePass.getTextureNode('metalrough');
+  const motion = scenePass.getTextureNode('velocity');
 
   const occlusion = ao(depth, normal, camera);
   const reflections = ssr(colour, depth, normal, { metalnessNode: metalRough.r, roughnessNode: metalRough.g, reflectNonMetals: true, camera });
@@ -393,7 +395,7 @@ async function start() {
   reflections.quality.value = 0.6;
 
   const pipeline = new RenderPipeline(renderer);
-  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', wet: query.get('wet') !== '0' };
+  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', wet: query.get('wet') !== '0', smooth: query.get('aa') !== '0' };
   function compose() {
     let out = colour;
     if (on.occlusion) out = vec4(out.rgb.mul(occlusion.getTextureNode().r), out.a);
@@ -406,6 +408,8 @@ async function start() {
       const share = mix(fresnel, 1, metalRough.r).mul(rough.oneMinus().pow(2)).mul(reflections.a);
       out = vec4(out.rgb.add(reflections.rgb.mul(share)), out.a);
     }
+    // Edges are smoothed over time: each frame is drawn a part of a pixel aside and mixed with the last.
+    if (on.smooth) out = traa(out, depth, motion, camera);
     if (on.bloom) out = out.add(bloom(out, 0.45, 0.5, 1.2));
     pipeline.outputNode = out;
     pipeline.needsUpdate = true;
@@ -433,7 +437,7 @@ async function start() {
     keys.add(event.code);
     if (event.code === 'KeyP') auto = !auto;
     if (event.code === 'KeyC') view = views[(views.indexOf(view) + 1) % views.length];
-    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet' }[event.code];
+    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth' }[event.code];
     if (toggle) {
       on[toggle] = !on[toggle];
       compose();
@@ -538,7 +542,7 @@ async function start() {
       `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
       `${(state.speed * 3.6).toFixed(0)} km/h on ${road.name ?? road.kind}${auto ? '   (autopilot, P)' : ''}`,
       `${world.lamps.count} lamps, ${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m   ${tiles} building tiles`,
-      `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   C camera: ${view}`,
+      `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   C camera: ${view}`,
     ].join('\n');
 
   renderer.setAnimationLoop(() => {
