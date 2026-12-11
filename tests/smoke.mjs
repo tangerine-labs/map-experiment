@@ -61,7 +61,8 @@ const check = (ok, text) => {
   if (!ok) failures.push(text);
 };
 
-const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+// Chrome without a window draws with WebGPU only when told that it may.
+const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'] });
 const errors = [];
 const elsewhere = [];
 const lampRequests = [];
@@ -132,6 +133,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 for (const [name, hash] of Object.entries(VIEWS)) {
   await open(hash);
+  // Without WebGPU three.js falls back to WebGL and says nothing: that is a failure here.
+  if (name === 'inner-city') check(await page.evaluate(() => window.app.renderer.backend.isWebGPUBackend === true), 'the viewer draws with WebGPU');
   const tiles = await page.evaluate(() => window.app.city.count());
   check(tiles.coarse > 0, `${name}: buildings are drawn (${tiles.coarse} coarse and ${tiles.detail} detail tiles)`);
   const ground = await page.evaluate(() => ({ ...window.app.ground.count(), tiles: window.app.terrain.count().loaded }));
@@ -154,10 +157,13 @@ for (const [name, hash] of Object.entries(VIEWS)) {
   const full = await measure();
   check(full.shadows.calls <= MAX_CALLS, `${name}, every overlay on: ${full.shadows.calls} draw calls with the shadow map, ${full.plain.calls} without (budget ${MAX_CALLS})`);
   check(full.plain.triangles <= MAX_TRIANGLES, `${name}, every overlay on: ${full.plain.triangles} triangles (budget ${MAX_TRIANGLES}); ${full.shadows.triangles} with the shadow map`);
+  // A dot is a square of two triangles; the budget is for the outlines, and the
+  // overlays add nothing but the two.
   const added = full.plain.triangles - bare.plain.triangles;
+  const ofDots = 2 * full.overlays.dots;
   check(
-    full.overlays.triangles > 0 && full.overlays.triangles <= MAX_OVERLAY_TRIANGLES && added <= MAX_OVERLAY_TRIANGLES,
-    `${name}: the overlays add ${added} triangles and ${full.plain.calls - bare.plain.calls} draw calls: ${full.overlays.pieces} pieces of outline, ${full.overlays.dots} dots (budget ${MAX_OVERLAY_TRIANGLES} triangles)`,
+    full.overlays.triangles > 0 && full.overlays.triangles <= MAX_OVERLAY_TRIANGLES && added - ofDots <= MAX_OVERLAY_TRIANGLES && added <= full.overlays.triangles + ofDots,
+    `${name}: the overlays add ${added} triangles and ${full.plain.calls - bare.plain.calls} draw calls: ${full.overlays.pieces} pieces of outline (${added - ofDots} triangles, budget ${MAX_OVERLAY_TRIANGLES}) and ${full.overlays.dots} dots (${ofDots} triangles)`,
   );
   await shot(`${name}-overlays`);
   if (name === 'city') {
@@ -236,12 +242,12 @@ check(off < 3, `the view is framed as its hash says (furthest of five points ${o
 
 // What is under a grid of points of the view, clear of the panels.
 const scan = () =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
     const { width, height } = window.app.state.get().viewport;
     const first = {};
     for (let y = 200; y < height - 100; y += 20) {
       for (let x = 300; x < width - 320; x += 20) {
-        const { hit, areas, point } = window.app.selection.whatIsAt(x, y);
+        const { hit, areas, point } = await window.app.selection.whatIsAt(x, y);
         if (hit) first[hit.kind] ??= { x, y, id: hit.id };
         else if (!point && areas.length) first.ground ??= { x, y, areas: areas.map((area) => area.id) };
       }
@@ -320,7 +326,7 @@ if (tree) {
   await frame();
   const without = await page.evaluate(() => window.app.drawn().triangles);
   check(without < withTrees, `switching the trees off draws fewer triangles (${withTrees} to ${without})`);
-  check((await page.evaluate(([x, y]) => window.app.picking.at(x, y)?.kind, [tree.x, tree.y])) !== 'tree', 'and no tree is found where one was');
+  check((await page.evaluate(async ([x, y]) => (await window.app.picking.at(x, y))?.kind, [tree.x, tree.y])) !== 'tree', 'and no tree is found where one was');
   await shot('trees-off');
   await page.getByLabel('Municipal trees').check();
   await frame();
@@ -371,7 +377,7 @@ check((await page.evaluate(() => document.getElementById('credits').innerText)) 
 
 // A dot: the one found is the one clicked on, and a dot behind a building is not found.
 await switchOn(['bikeracks', 'lights']);
-const dots = await page.evaluate(() => {
+const dots = await page.evaluate(async () => {
   const { app } = window;
   const { width, height } = app.state.get().viewport;
   const at = app.camera.position.clone();
@@ -385,7 +391,7 @@ const dots = await page.evaluate(() => {
       const x = ((at.x + 1) / 2) * width;
       const y = ((1 - at.y) / 2) * height - 3; // a dot stands above its spot
       if (!(depth > 0) || x < 300 || x > width - 320 || y < 200 || y > height - 100) continue;
-      const here = app.selection.whatIsAt(x, y);
+      const here = await app.selection.whatIsAt(x, y);
       if (here.depth < depth - 20) {
         // Something stands well in front of this dot.
         result.hidden++;
@@ -502,7 +508,7 @@ await page.selectOption('#mode', 'plain');
 
 // The place double-clicked stays under the pointer while the view comes a level closer.
 const clicked = { x: 1000, y: 300 };
-const place = await page.evaluate(({ x, y }) => window.app.projector.place(x, y, window.app.picking.depthAt(x, y)), clicked);
+const place = await page.evaluate(async ({ x, y }) => window.app.projector.place(x, y, await window.app.picking.depthAt(x, y)), clicked);
 const doubled = await change(() => page.mouse.dblclick(clicked.x, clicked.y));
 const now = await page.evaluate((at) => {
   const { width, height } = window.app.state.get().viewport;
@@ -549,10 +555,10 @@ watch(phone);
 await open(VIEWS['inner-city'], phone);
 check(await phone.evaluate(() => !document.getElementById('panel').open), 'on a phone the panel starts folded away');
 await shot('phone', phone);
-const tap = await phone.evaluate(() => {
+const tap = await phone.evaluate(async () => {
   const { width, height } = window.app.state.get().viewport;
   for (let y = 120; y < height - 120; y += 15) {
-    for (let x = 40; x < width - 40; x += 15) if (window.app.picking.at(x, y)?.kind === 'building') return { x, y };
+    for (let x = 40; x < width - 40; x += 15) if ((await window.app.picking.at(x, y))?.kind === 'building') return { x, y };
   }
   return null;
 });
@@ -614,11 +620,12 @@ await frame();
 const brightness = () =>
   page.evaluate(() => {
     const { width, height } = window.app.state.get().viewport;
-    // Draw and read in one go: the canvas does not keep what it has shown.
+    // Draw and copy in one go: the canvas does not keep what it has shown.
     window.app.renderer.render(window.app.scene, window.app.camera);
-    const gl = window.app.renderer.getContext();
-    const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
-    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const canvas = window.app.renderer.domElement;
+    const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+    copy.drawImage(canvas, 0, 0);
+    const pixels = copy.getImageData(0, 0, canvas.width, canvas.height).data;
     let sum = 0;
     for (let i = 0; i < pixels.length; i += 4 * 97) sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
     return { mean: sum / (3 * Math.ceil(pixels.length / (4 * 97))), width, height };

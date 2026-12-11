@@ -3,6 +3,10 @@
 // them on the ground; this module draws straight from those arrays and is told
 // when they change.
 //
+// A dot is a square of two triangles that faces the camera, drawn once per
+// point (instanced) with a round image on it, and an outline is three's wide
+// line: a rectangle per piece, as wide on the screen wherever it is.
+//
 // A dot or a stroke faces the camera, so drawn at ground level its lower half
 // would be behind the ground in front of it. Each is therefore lifted by its
 // own half height on the screen, turned into metres at the centre of the view:
@@ -14,13 +18,14 @@
 // shadow and are not darkened by one. So the night does not darken them either,
 // and it is done here: dots are dimmed, and outlines in dark colours are made
 // lighter, since a dark line on a dark map cannot be seen (setNight).
-import { BufferAttribute, BufferGeometry, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Points, PointsMaterial, SRGBColorSpace } from 'three';
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { BufferAttribute, BufferGeometry, DataTexture, Group, InstancedBufferAttribute, Line2NodeMaterial, LinearFilter, LinearMipmapNearestFilter, Mesh, PointsNodeMaterial, SRGBColorSpace } from 'three/webgpu';
+import { Fn, instancedBufferAttribute, materialColor, vec4 } from 'three/tsl';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { LINE_WIDTH, NIGHT_LINE, OVERLAYS, drawnAt, nightColour, pointRadius, pointRim } from '../data/overlays.js';
 import { metresPerPixel } from '../geo/view.js';
 import { HIGHLIGHT_COLOUR } from '../modes.js';
+import { screenOutput } from './output.js';
 
 const DISC = 64; // pixels across the dot's image
 const RIM = 0.2; // the white rim's share of the dot's radius
@@ -76,7 +81,10 @@ function discTexture(colour, { from = 0, to = 1 - RIM, hole = 0 } = {}) {
   const texture = new DataTexture(data, DISC, DISC);
   texture.colorSpace = SRGBColorSpace;
   texture.magFilter = LinearFilter;
-  texture.minFilter = LinearMipmapLinearFilter;
+  // A small dot takes the one smaller copy of the image nearest its size, not a
+  // blend of two: the thin white rim is fainter in each smaller copy, and a dot
+  // a few pixels across needs what is left of it.
+  texture.minFilter = LinearMipmapNearestFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
   return texture;
@@ -87,14 +95,53 @@ const rank = (item) => OVERLAYS.length - OVERLAYS.indexOf(item);
 
 // Colours as chosen, not run through the scene's tone mapping, so that a dot
 // matches its swatch in the panel. They do fade into the haze with the ground.
-const spriteMaterial = (map) => new PointsMaterial({ map, sizeAttenuation: true, alphaTest: 0.5, alphaToCoverage: true, toneMapped: false, fog: true });
+const ownColours = ({ hazed = true } = {}) => screenOutput({ toneMapped: false, hazed });
 
-function pointObject(overlay) {
+// The corners of a dot's square, and the same for all of them.
+const SQUARE = new BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3);
+const SQUARE_UV = new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2);
+
+// A dot's colour: its image's, with the round image's edge smoothed over one
+// pixel whatever the dot's size. The image is see-through outside the circle
+// and half so on it; how fast it fades from one pixel to the next says how many
+// pixels the dot is across, and from that comes how much of this pixel is
+// inside the circle. The graphics card fills that share of it
+// (alphaToCoverage). three's own way to do this, `alphaTest` with
+// `alphaToCoverage`, takes the fading across a pixel for the width of the edge,
+// and a dot a few pixels across, where that is the whole image, came out half
+// see-through and without its white rim.
+const dotColour = Fn(() => {
+  const colour = vec4(materialColor);
+  const inside = colour.a.sub(0.5).div(colour.a.fwidth().max(1e-4)).add(0.5).clamp();
+  inside.lessThanEqual(0).discard();
+  return vec4(colour.rgb, inside);
+});
+
+// Dots at `positions` (x, y, z after one another) with the image `map` on them.
+// The material's `size` is a dot's width in metres; `userData.positions` is
+// what to mark as changed when the numbers are. `hazed` and `depthTest` are as
+// for a material.
+function dots(positions, map, { hazed = true, depthTest = true } = {}) {
+  const places = new InstancedBufferAttribute(positions, 3);
+  const material = new PointsNodeMaterial({ map, sizeAttenuation: true, alphaToCoverage: true, transparent: false, fog: false, depthTest });
+  material.colorNode = dotColour();
+  material.positionNode = instancedBufferAttribute(places);
+  material.outputNode = ownColours({ hazed });
   const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(overlay.positions, 3));
-  geometry.computeBoundingSphere();
-  return new Points(geometry, spriteMaterial(discTexture(overlay.item.colour)));
+  geometry.setAttribute('position', SQUARE);
+  geometry.setAttribute('uv', SQUARE_UV);
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  // What is drawn is where the points are, not where the square is.
+  const around = new BufferGeometry().setAttribute('position', new BufferAttribute(positions, 3));
+  around.computeBoundingSphere();
+  geometry.boundingSphere = around.boundingSphere;
+  const mesh = new Mesh(geometry, material);
+  mesh.count = places.count;
+  mesh.userData.positions = places;
+  return mesh;
 }
+
+const pointObject = (overlay) => dots(overlay.positions, discTexture(overlay.item.colour));
 
 function strokeGeometry(segments) {
   const geometry = new LineSegmentsGeometry().setPositions(segments);
@@ -103,17 +150,18 @@ function strokeGeometry(segments) {
 }
 
 function lineObject(overlay) {
-  const material = new LineMaterial({
+  const material = new Line2NodeMaterial({
     color: overlay.item.colour,
     linewidth: LINE_WIDTH,
-    toneMapped: false,
-    fog: true,
+    alphaToCoverage: false, // that is for the round caps, which are not drawn
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     // Where outlines of two overlays run together, the one listed first in the
     // panel is drawn in front, rather than the two taking turns.
     polygonOffsetUnits: -8 - 4 * rank(overlay.item),
   });
+  material.outputNode = ownColours();
   return new LineSegments2(strokeGeometry(overlay.segments), material);
 }
 
@@ -139,15 +187,12 @@ export function createOverlayScene({ scene }) {
 
   // The colours for the time of day: a dot's are multiplied, an outline's is set.
   function dress(object, item) {
-    if (object.isPoints) object.material.color.setScalar(night ? NIGHT_DOTS : 1);
+    if (object.userData.positions) object.material.color.setScalar(night ? NIGHT_DOTS : 1);
     else object.material.color.set(night ? nightColour(item.colour, NIGHT_LINE) : item.colour);
   }
 
   // The ring around what was clicked: seen through whatever stands in front of it.
-  const ring = new Points(new BufferGeometry(), spriteMaterial(discTexture(HIGHLIGHT_COLOUR, { from: RING, to: 0.88, hole: RING - 0.08 })));
-  ring.geometry.setAttribute('position', new BufferAttribute(new Float32Array(3), 3));
-  ring.material.depthTest = false;
-  ring.material.fog = false;
+  const ring = dots(new Float32Array(3), discTexture(HIGHLIGHT_COLOUR, { from: RING, to: 0.88, hole: RING - 0.08 }), { hazed: false, depthTest: false });
   ring.frustumCulled = false;
   ring.renderOrder = OVERLAYS.length + 2;
   ring.visible = false;
@@ -194,7 +239,7 @@ export function createOverlayScene({ scene }) {
       const entry = drawn.get(id);
       if (!entry) return;
       if (entry.overlay.kind === 'point') {
-        entry.object.geometry.attributes.position.needsUpdate = true;
+        entry.object.userData.positions.needsUpdate = true;
         return;
       }
       // An outline has as many pieces as the ground asks for: start afresh.
@@ -205,8 +250,8 @@ export function createOverlayScene({ scene }) {
     mark(position) {
       ring.visible = position !== null;
       if (!position) return;
-      ring.geometry.attributes.position.set(position);
-      ring.geometry.attributes.position.needsUpdate = true;
+      ring.userData.positions.set(position);
+      ring.userData.positions.needsUpdate = true;
       if (view) fitRing();
     },
 

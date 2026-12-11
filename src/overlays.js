@@ -134,14 +134,17 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
   let timer = 0;
   let looks = 0;
 
-  function lookForHidden() {
+  async function lookForHidden() {
     timer = 0;
     const current = state.get();
     if (!current.labels.length) return;
     const started = performance.now();
-    const view = projector.view();
+    // The view as it is now: the picture of depths is drawn for it at once,
+    // whenever it is that the graphics card hands it back.
+    const { matrix, width, height } = projector.view();
+    const view = { matrix: [...matrix], width, height };
     const eye = projector.eye();
-    const depthAt = depths(NAME_SCALE);
+    const depthAt = await depths(NAME_SCALE);
     const hidden = new Set();
     for (const { key, position } of current.labels) {
       if (!toScreen(view.matrix, view.width, view.height, ...position, at)) continue;
@@ -149,7 +152,7 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
       if (hiddenBehind(eye, position, at[2], depthAt(at[0], at[1]), slack)) hidden.add(key);
     }
     // Showing and hiding names changes the page, not the picture: no frame is drawn for it.
-    if (labels.hide(hidden)) labels.update(view);
+    if (labels.hide(hidden)) labels.update(projector.view());
     looks++;
     labels.cost.look = performance.now() - started;
   }
@@ -159,7 +162,7 @@ export function connectOverlays({ state, scene, projector, frame, terrain, base,
     labels.update(projector.view());
     // The names are placed with every frame; which are hidden is looked at a
     // moment after it, and so once more when the view has come to rest.
-    if (state.get().labels.length) timer ||= setTimeout(lookForHidden, NAME_DELAY);
+    if (state.get().labels.length) timer ||= setTimeout(() => lookForHidden().catch((error) => console.error(error)), NAME_DELAY);
   });
 
   return {

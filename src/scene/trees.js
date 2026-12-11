@@ -21,7 +21,6 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  DynamicDrawUsage,
   Frustum,
   Group,
   InstancedBufferAttribute,
@@ -29,17 +28,19 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
   NoBlending,
   PerspectiveCamera,
   RingGeometry,
   Sphere,
   Vector3,
-} from 'three';
+} from 'three/webgpu';
 import { cellsOf } from '../data/trees.js';
 import { DETAIL, LINEAR, treeSize, writeTree } from '../geo/treeshape.js';
 import { viewRange } from '../geo/view.js';
 import { HIGHLIGHT_COLOUR } from '../modes.js';
+import { screenOutput } from './output.js';
 
 /**
  * The alpha of a pixel of the pick scene that shows a tree. Its red, green and
@@ -158,7 +159,8 @@ const SHAPES = {
  */
 export function createTreeScene({ scene, pickScene, frame, table, invalidate, reshaped = () => {} }) {
   const { columns: c, scale: s, count } = table;
-  const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0 });
+  const material = new MeshStandardNodeMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0, fog: false });
+  material.outputNode = screenOutput({ faceted: true });
   const group = new Group();
   const nearGroup = new Group();
   group.add(nearGroup);
@@ -225,9 +227,10 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
 
   function instanced(shape, capacity) {
     const mesh = new InstancedMesh(shape(), material, capacity);
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    // None of the lists is marked as one that changes often: the renderer would
+    // hand such a list to the graphics card again with every frame and every
+    // pick, changed or not. They go there when upload() says they have changed.
     mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-    mesh.instanceColor.setUsage(DynamicDrawUsage);
     mesh.count = 0;
     mesh.frustumCulled = false; // what is out of view is left out when the list is made
     mesh.userData.trees = new Uint32Array(capacity); // the tree each instance is, for picking
@@ -238,7 +241,6 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
     const twin = new InstancedMesh(mesh.geometry, pickMaterial, capacity);
     twin.instanceMatrix = mesh.instanceMatrix;
     twin.instanceColor = new InstancedBufferAttribute(new Uint8Array(capacity * 3), 3, true);
-    twin.instanceColor.setUsage(DynamicDrawUsage);
     twin.count = 0;
     twin.frustumCulled = false;
     pickGroup.add(twin);
@@ -420,7 +422,8 @@ export function createTreeScene({ scene, pickScene, frame, table, invalidate, re
 
   // A ring on the ground around the crown, for the tree under the pointer and
   // the one clicked: it shows whatever way the tree itself is drawn.
-  const ringMaterial = new MeshBasicMaterial({ color: HIGHLIGHT_COLOUR, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const ringMaterial = new MeshBasicNodeMaterial({ color: HIGHLIGHT_COLOUR, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false });
+  ringMaterial.outputNode = screenOutput();
   const ringGeometry = new RingGeometry(1, 1.15, 48).rotateX(-Math.PI / 2);
   const rings = [0, 1].map(() => {
     const ring = new Mesh(ringGeometry, ringMaterial);

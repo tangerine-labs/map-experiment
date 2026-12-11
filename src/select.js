@@ -22,7 +22,8 @@ import { treeSection } from './ui/tree.js';
  * `picking` and `projector` are the scene's, `overlays` is from overlays.js,
  * `buildings` from data/buildings.js and `trees()` gives the table of trees
  * once it is loaded. Returns `whatIsAt(x, y)` for a point of the canvas in CSS
- * pixels, and `select(x, y)`, which is what a click does.
+ * pixels, and `select(x, y)`, which is what a click does: both give a promise,
+ * since the scene's answer takes a moment (see scene/picking.js).
  */
 export function connectSelection({ canvas, state, picking, projector, overlays, buildings, trees }) {
   /**
@@ -30,15 +31,15 @@ export function connectSelection({ canvas, state, picking, projector, overlays, 
    * scene/picking.js), how far away the solid thing there is and where, and the
    * overlays' dot and areas (see overlays.js).
    */
-  function whatIsAt(x, y) {
-    const hit = picking.at(x, y);
-    const depth = picking.depthAt(x, y);
+  async function whatIsAt(x, y) {
+    // Both are drawn now, for the view as it is; the answers come together.
+    const [hit, depth] = await Promise.all([picking.at(x, y), picking.depthAt(x, y)]);
     const place = Number.isFinite(depth) ? projector.place(x, y, depth) : null;
     return { hit, depth, place, ...overlays.pick(x, y, { depth, place }) };
   }
 
   async function select(x, y) {
-    const { hit, place, point, areas } = whatIsAt(x, y);
+    const { hit, place, point, areas } = await whatIsAt(x, y);
     const from = [...(point ? [point.id] : []), ...areas.map((area) => area.id)];
     const chosen = (main, highlight, marker) => {
       const sections = main ? [main] : [];

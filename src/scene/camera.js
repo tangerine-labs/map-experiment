@@ -10,7 +10,7 @@
 // click, which comes a zoom level closer to the place clicked (with shift, a
 // level back); and two fingers turning about each other, which turn the map
 // with them (geo/twist.js).
-import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+import { MathUtils, PerspectiveCamera, Vector3 } from 'three/webgpu';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { gridConvergence } from '../geo/projection.js';
 import { keyStep, panMetres, stepView, zoomAbout } from '../geo/keys.js';

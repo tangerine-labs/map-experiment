@@ -12,9 +12,10 @@
 // whole area on the coarse patches, and on each detailed tile its own picture at
 // a metre a pixel. A picture is placed by the ground it covers, so a tile whose
 // samples start 2 m in from the kilometre line starts 2 pixels into its picture.
-import { Box3, BufferAttribute, BufferGeometry, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, Texture, Vector3 } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardNodeMaterial, SRGBColorSpace, Texture, Vector3 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { imageUv, sampleStep } from '../geo/grid.js';
+import { screenOutput } from './output.js';
 
 const LAND_COLOUR = '#ebe8e1'; // the picture's own colour for land, drawn until the picture is here
 const SKIRT = 20; // metres the skirt hangs down
@@ -156,7 +157,11 @@ function textureOf(image, anisotropy) {
 }
 
 // The ground is matte everywhere: nothing of the sky shows in it.
-const groundMaterial = (map) => new MeshStandardMaterial({ color: map ? '#ffffff' : LAND_COLOUR, map, roughness: 1, metalness: 0 });
+function groundMaterial(map) {
+  const material = new MeshStandardNodeMaterial({ color: map ? '#ffffff' : LAND_COLOUR, map, roughness: 1, metalness: 0, fog: false });
+  material.outputNode = screenOutput();
+  return material;
+}
 
 // Dress a ground material for the time of day: its picture multiplied by `tint`,
 // and with `contrast` above 0, its darker colours darkened further. That is done

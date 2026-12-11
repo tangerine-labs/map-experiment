@@ -1,6 +1,6 @@
 // The camera as plain numbers, for the parts of the viewer that place things on
 // the screen without three: the names on the map, and finding what was clicked.
-import { Matrix4, Vector3 } from 'three';
+import { Matrix4, Vector3 } from 'three/webgpu';
 
 /** `camera` is the one the scene is drawn from; the viewport is read from `state`. */
 export function createProjector({ camera, state }) {

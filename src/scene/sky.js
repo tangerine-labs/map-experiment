@@ -30,13 +30,15 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
-  Fog,
   Mesh,
   MeshBasicMaterial,
+  MeshBasicNodeMaterial,
   PMREMGenerator,
   Scene,
-} from 'three';
+} from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { PRESETS, lighting, shadowBox, shadowReach, skyColour } from '../geo/light.js';
+import { haze, screenOutput } from './output.js';
 
 const LOWEST = -30; // metres above sea level: nothing lies below this,
 const HIGHEST = 300; // and nothing stands above this
@@ -111,17 +113,22 @@ function domeMesh(geometry, material) {
  */
 export function createSky({ scene, renderer, convergence, shadowSize, preset: first = 'day' }) {
   const geometry = domeGeometry();
-  const material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, fog: false, depthTest: false, depthWrite: false });
+  const dome = { vertexColors: true, side: DoubleSide, fog: false, depthTest: false, depthWrite: false };
+  const grain = uniform(0); // 1 while the sky is drawn with a grain (see output.js)
+  const material = new MeshBasicNodeMaterial(dome);
+  material.outputNode = screenOutput({ hazed: false, grain });
   scene.add(domeMesh(geometry, material));
 
   // What surfaces reflect, and what lights them where the sun does not: the
   // same dome, over ground of one colour. It is exactly as bright as the sky on
   // screen; how much of it a surface gets is the preset's skyStrength.
   const surroundings = new Scene();
+  // It is kept as linear light, so its dome is drawn with a material that
+  // leaves the colours as they are.
   const street = new Mesh(new CircleGeometry(90, 48), new MeshBasicMaterial());
   street.rotation.x = -Math.PI / 2;
   street.position.y = -0.5;
-  surroundings.add(domeMesh(geometry, material), street);
+  surroundings.add(domeMesh(geometry, new MeshBasicMaterial(dome)), street);
   let reflected = null; // the render target that holds the reflection map
 
   const fill = new DirectionalLight();
@@ -132,10 +139,7 @@ export function createSky({ scene, renderer, convergence, shadowSize, preset: fi
   scene.add(sunlight, sunlight.target);
   renderer.shadowMap.enabled = true;
   // The map is drawn again only when the box it covers or what stands in it changes.
-  renderer.shadowMap.autoUpdate = false;
-
-  // The ground fades into the sky's own colour at the horizon.
-  scene.fog = new Fog('#000000', 1, 2);
+  sunlight.shadow.autoUpdate = false;
 
   let name = null;
   let preset = null;
@@ -149,8 +153,8 @@ export function createSky({ scene, renderer, convergence, shadowSize, preset: fi
   let updates = 0;
 
   function touch() {
-    if (sunlight.shadow.intensity === 0 || renderer.shadowMap.needsUpdate) return;
-    renderer.shadowMap.needsUpdate = true;
+    if (sunlight.shadow.intensity === 0 || sunlight.shadow.needsUpdate) return;
+    sunlight.shadow.needsUpdate = true;
     updates++;
   }
 
@@ -190,10 +194,7 @@ export function createSky({ scene, renderer, convergence, shadowSize, preset: fi
     sun = lights.sun;
 
     colourDome(geometry, sun, preset);
-    if (material.dithering !== preset.dither) {
-      material.dithering = preset.dither;
-      material.needsUpdate = true;
-    }
+    grain.value = preset.dither ? 1 : 0;
     street.material.color.setRGB(...preset.street);
     const pmrem = new PMREMGenerator(renderer);
     const before = reflected;
@@ -207,7 +208,8 @@ export function createSky({ scene, renderer, convergence, shadowSize, preset: fi
     fill.color.setRGB(...lights.fillColour);
     fill.position.set(...lights.fill);
     sunlight.color.setRGB(...lights.sunColour);
-    scene.fog.color.setRGB(...preset.horizon);
+    // The ground fades into the sky's own colour at the horizon.
+    haze.colour.value.setRGB(...preset.horizon);
 
     // The sun stands elsewhere: fit the shadows again, or with none, only turn the light.
     sunlight.shadow.intensity = 0;
@@ -222,8 +224,8 @@ export function createSky({ scene, renderer, convergence, shadowSize, preset: fi
 
   return {
     setRange({ fogNear, fogFar }) {
-      scene.fog.near = fogNear;
-      scene.fog.far = fogFar;
+      haze.near.value = fogNear;
+      haze.far.value = fogFar;
     },
     setPreset,
     preset: () => name,

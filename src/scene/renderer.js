@@ -1,22 +1,32 @@
-// The WebGL renderer and the scene it draws. A frame is drawn only when
+// The WebGPU renderer and the scene it draws. A frame is drawn only when
 // something asks for one with invalidate(): while nothing changes, nothing runs.
-import { NeutralToneMapping, Scene, WebGLRenderer } from 'three';
+import { LinearSRGBColorSpace, NoToneMapping, Scene, WebGPURenderer } from 'three/webgpu';
 
 const MAX_PIXEL_RATIO = 2;
 
 /**
  * `canvas` is the element to draw on; its size on the page is left to the
- * stylesheet and followed here. The size goes into `state.viewport`.
+ * stylesheet and followed here. The size goes into `state.viewport`. Returns a
+ * promise: the graphics card is asked for first.
  */
-export function createRenderer({ canvas, state }) {
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
-  // Leaves a colour as it is up to nearly full brightness and only then eases it
-  // towards white, so what the legend shows is what is drawn (see sky.js).
-  renderer.toneMapping = NeutralToneMapping;
+export async function createRenderer({ canvas, state }) {
+  const renderer = new WebGPURenderer({ canvas, antialias: true, alpha: false });
+  // The renderer does nothing to the colours it is handed: every material tone
+  // maps and converts its own (see output.js). So the scene is drawn straight
+  // onto the canvas, with no picture in between.
+  renderer.toneMapping = NoToneMapping;
+  renderer.outputColorSpace = LinearSRGBColorSpace;
+  // The counts of a frame are started by hand in draw(): they then hold the
+  // shadow map's draw calls too, and not those of a pick between two frames.
+  renderer.info.autoReset = false;
+  await renderer.init();
+
   const scene = new Scene();
   // What picking draws in place of the scene: the same shapes, each in a colour
   // that says what it is (see picking.js). The parts of the scene fill it.
   const pickScene = new Scene();
+  // The sun, once there is one (see sky.js): whether its shadow map is drawn in a frame.
+  let sunlight = null;
 
   const steps = [];
   let camera = null;
@@ -28,10 +38,11 @@ export function createRenderer({ canvas, state }) {
     cancelAnimationFrame(pending);
     pending = 0;
     for (const step of steps) step();
-    const shadows = renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate;
+    const shadows = Boolean(sunlight?.castShadow && sunlight.shadow.needsUpdate);
+    renderer.info.reset();
     renderer.render(scene, camera);
     frames++;
-    drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadows };
+    drawn = { calls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles, shadows };
   }
 
   function invalidate() {
@@ -54,17 +65,27 @@ export function createRenderer({ canvas, state }) {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
+  const { backend } = renderer;
   return {
     renderer,
     scene,
     pickScene,
     invalidate,
+    /** What the graphics card can do: samples along the line of sight of a texture, and texels along a texture's side. */
+    limits: {
+      anisotropy: renderer.getMaxAnisotropy(),
+      textureSize: backend.device ? backend.device.limits.maxTextureDimension2D : backend.gl.getParameter(backend.gl.MAX_TEXTURE_SIZE),
+    },
     /** Run `step()` at the start of every frame, before drawing. */
     beforeDraw: (step) => steps.push(step),
     /** Set the camera to draw from. Nothing is drawn before this. */
     setCamera(value) {
       camera = value;
       invalidate();
+    },
+    /** Name the light whose shadow map drawn() reports on. */
+    setSun(light) {
+      sunlight = light;
     },
     /** How many frames have been drawn. */
     frames: () => frames,

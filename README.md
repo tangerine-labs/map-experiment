@@ -1,7 +1,7 @@
 # Copenhagen 3D
 
-A web viewer of Copenhagen drawn with [three.js](https://threejs.org) alone: no map library and
-nothing fetched from another server. Every building stands at a height measured from the national
+A web viewer of Copenhagen drawn with [three.js](https://threejs.org) alone, on WebGPU: no map
+library and nothing fetched from another server. Every building stands at a height measured from the national
 lidar survey (Danmarks Højdemodel), on ground that follows the same survey's terrain model, so the
 city's hills, ramparts and cuttings are there. The map on the ground is our own drawing of
 OpenStreetMap, and the municipality's trees are drawn as trees, each with its measured crown. A sun
@@ -40,7 +40,7 @@ npm run test:smoke
 
 `test:smoke` needs Chrome on the machine and nothing installed in the project; it takes the
 address of another server as an argument (`npm run test:smoke -- http://localhost:4173`). It
-checks that the ground, the buildings and the trees are drawn within the budget of 300 draw calls
+checks that the viewer draws with WebGPU; that the ground, the buildings and the trees are drawn within the budget of 300 draw calls
 and 4 million triangles a frame; that a link written before the viewer was rewritten opens the
 view it always did; that buildings, trees, dots and areas are hovered and clicked, and that a
 building inside an area is shown before the area; that the keys, the double click, a drag and
@@ -95,9 +95,13 @@ The URL hash is `#zoom/latitude/longitude/bearing/pitch`, with the zoom levels o
 The layering rule: `ui/` never imports three, and `scene/` touches no page element but its canvas.
 The two talk only through `state.js`: the interface writes what the user asked for, the scene
 draws it. `geo/`, `data/` and `modes.js` know neither and are plain functions under unit test.
-A frame is drawn only when something has changed; an idle page draws nothing. All materials are
-three.js's own; there are no hand-written shaders, no workers and no post-processing, and no
-images or fonts but the data generated here.
+A frame is drawn only when something has changed; an idle page draws nothing. It is drawn by
+three's `WebGPURenderer`, which uses WebGPU where the browser has it and WebGL 2 where it has
+not. All materials are three.js's own. The viewer says what a shader computes in two places only,
+both as three's nodes: how a colour gets from the light to the screen (`src/scene/output.js`: tone
+mapping, the screen's colours, the haze, and for the sky a grain against bands), and the depth
+written for picking. That is done by each material as it draws, so there is no post-processing;
+there are no workers, and no images or fonts but the data generated here.
 
 **Buildings.** Every building is real triangles with one material, whether its shape comes from
 the city model or from its footprint and the lidar's roof levels. Nothing is drawn on a building
@@ -189,16 +193,18 @@ switched on. An area is drawn as its outline, a line of constant width on the sc
 little off the ground. The line bends where the ground does: the ground is sampled every 4 m along
 each edge and a point is kept where leaving it out would put the line more than 0.25 m off, so
 with all the areas on there are about 65,000 pieces, 130,000 triangles. The areas are not tinted.
-A dot is one point, larger from close up. An area's name stands at the middle of its roomiest
+A dot is one point, drawn as a square of two triangles that faces the screen, larger from close up. An area's name stands at the middle of its roomiest
 part, and is hidden when a hill or a building is in front of that place; that is found from the
 depths of a small picture drawn off screen a moment after the view comes to rest, not from a frame
 on the screen.
 
 **What is under the pointer** is asked once (`src/select.js`). The scene draws the one pixel
 under it with each building and tree in a colour of its own, and reads back which it is and how
-far away. As the pointer moves, that is done before the frame is drawn and never after it in the
-same turn: reading a pixel back waits for the graphics card to finish what it was handed, which
-after a frame took 11 ms and before it takes 2.5. Dots and areas are then looked for at that
+far away. The answer does not come at once: the graphics card is asked for the pixel and hands
+it over when it has drawn it, a few milliseconds later, and the page waits for nothing meanwhile.
+An answer that a later question has overtaken is dropped. As the pointer moves, the question is
+put before the frame is drawn, so that the pixel is not kept waiting behind a whole frame. Dots
+and areas are then looked for at that
 place on the ground, and none that lies behind what was hit counts. A dot comes first, then the building or tree, then the areas, the
 one switched on last first; all of them are shown in the one details panel.
 

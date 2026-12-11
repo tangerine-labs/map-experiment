@@ -16,14 +16,14 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
-  MeshDepthMaterial,
-  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
   NearestFilter,
-} from 'three';
+} from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { visibleRuns } from '../data/buildings.js';
 import { SURFACES, surfaceIndex } from '../materials.js';
 import { HIGHLIGHT_COLOUR, PROPERTIES, buildingColour, rgb } from '../modes.js';
+import { screenOutput } from './output.js';
 
 const REFLECTION = 1; // how strongly buildings mirror the sky, times the scene's own setting
 const SHADOW_SLOPE = 2; // how far a face is moved back in the shadow map, in steps of its own slope there
@@ -60,7 +60,7 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
   // The texture's values are used as they are: the material's own factors stay at 1.
   // Both sides of a face are drawn: a few of the city model's walls are wound
   // inwards, and would be holes otherwise.
-  const material = new MeshStandardMaterial({
+  const material = new MeshStandardNodeMaterial({
     side: DoubleSide,
     shadowSide: DoubleSide,
     vertexColors: true,
@@ -70,11 +70,22 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
     roughnessMap: surfaces,
     metalnessMap: surfaces,
     envMapIntensity: REFLECTION,
+    fog: false,
   });
-  // What the buildings are drawn with into the sun's shadow map: every face,
-  // moved away from the sun by more the more steeply the sun's rays graze it,
-  // so that a face in the sun does not shade itself in stripes.
-  const shadowMaterial = new MeshDepthMaterial({ polygonOffset: true, polygonOffsetFactor: SHADOW_SLOPE, polygonOffsetUnits: SHADOW_SLOPE });
+  material.outputNode = screenOutput({ faceted: true });
+  // How the buildings are drawn into the sun's shadow map: every face, moved
+  // away from the sun by more the more steeply the sun's rays graze it, so that
+  // a face in the sun does not shade itself in stripes. The renderer draws all
+  // that casts a shadow with one material of its own, which it hands over
+  // before each thing and after it: the buildings set it up and put it back.
+  const intoShadow = (renderer, object, camera, shadowCamera, geometry, depthMaterial) => {
+    depthMaterial.polygonOffset = true;
+    depthMaterial.polygonOffsetFactor = depthMaterial.polygonOffsetUnits = SHADOW_SLOPE;
+  };
+  const outOfShadow = (renderer, object, camera, shadowCamera, geometry, depthMaterial) => {
+    depthMaterial.polygonOffset = false;
+    depthMaterial.polygonOffsetFactor = depthMaterial.polygonOffsetUnits = 0;
+  };
   // For picking: each vertex's colour says which building it is (see resolve).
   const pickMaterial = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true, fog: false, toneMapped: false });
   const loader = new GLTFLoader();
@@ -178,7 +189,8 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
     // A coarse tile is drawn in runs, which three does for a list of materials.
     mesh.material = level === 'coarse' ? [material] : material;
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.customDepthMaterial = shadowMaterial;
+    mesh.onBeforeShadow = intoShadow;
+    mesh.onAfterShadow = outOfShadow;
     const pickMesh = new Mesh(pickGeometry, level === 'coarse' ? [pickMaterial] : pickMaterial);
     pickMesh.position.copy(mesh.position);
     pickMesh.scale.copy(mesh.scale);

@@ -58,7 +58,7 @@ async function start() {
   const frame = createFrame(manifest.origin);
   const state = createStore({ camera: null, viewport: { width: 1, height: 1 }, mode: DEFAULT_MODE, hover: null, selection: null, trees: true, night: nightFromSearch(location.search) });
 
-  const { renderer, scene, pickScene, invalidate, beforeDraw, setCamera, frames, drawn } = createRenderer({
+  const { renderer, scene, pickScene, limits, invalidate, beforeDraw, setCamera, setSun, frames, drawn } = await createRenderer({
     canvas: document.getElementById('scene'),
     state,
   });
@@ -89,7 +89,7 @@ async function start() {
     tiling: terrain.tiling,
     images: terrain.images,
     coarse: terrain.coarse,
-    anisotropy: Math.min(MAX_ANISOTROPY, renderer.capabilities.getMaxAnisotropy()),
+    anisotropy: Math.min(MAX_ANISOTROPY, limits.anisotropy),
   });
   terrain.overview
     .then((pictures) => {
@@ -103,9 +103,10 @@ async function start() {
     scene,
     renderer,
     convergence: gridConvergence(lon, lat),
-    shadowSize: Math.min(SHADOW_SIZE, renderer.capabilities.maxTextureSize),
+    shadowSize: Math.min(SHADOW_SIZE, limits.textureSize),
     preset: state.get().night ? 'night' : 'day',
   });
+  setSun(sky.sunlight);
 
   let city = null;
   const buildings = loadBuildings({

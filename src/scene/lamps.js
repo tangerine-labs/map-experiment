@@ -21,20 +21,20 @@ import {
   BufferAttribute,
   BufferGeometry,
   DataTexture,
-  DynamicDrawUsage,
   Frustum,
   InstancedBufferAttribute,
   InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
-  MeshBasicMaterial,
+  MeshBasicNodeMaterial,
   PerspectiveCamera,
   Sphere,
   Vector3,
-} from 'three';
+} from 'three/webgpu';
 import { poolLight, poolPlane, poolSize } from '../geo/lamp.js';
 import { viewRange } from '../geo/view.js';
+import { screenOutput } from './output.js';
 
 // --- Rendering choices: the register has no lamp power, colour or optics ---------
 /** A pool's radius, in heights of its mast: a 5 m mast lights 15 m around its foot. */
@@ -103,21 +103,23 @@ const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
  */
 export function createLampScene({ scene, frame, lamps, heightAt, squareAt, invalidate }) {
   const { count } = lamps;
-  const material = new MeshBasicMaterial({
+  const material = new MeshBasicNodeMaterial({
     map: poolTexture(),
     transparent: true,
     blending: AdditiveBlending,
     depthWrite: false,
-    fog: false, // each pool is dimmed by the haze when it is chosen
-    toneMapped: false,
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
   });
+  // Added to the screen as it is: not tone mapped, and not hazed, since each
+  // pool is dimmed by the haze when it is chosen.
+  material.outputNode = screenOutput({ toneMapped: false, hazed: false });
   const mesh = new InstancedMesh(squareGeometry(), material, count);
-  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  // Neither list is marked as one that changes often: the renderer would hand
+  // such a list to the graphics card again with every frame, changed or not.
   mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
-  mesh.instanceColor.setUsage(DynamicDrawUsage);
   mesh.count = 0;
   mesh.frustumCulled = false; // what is out of view is left out when the list is made
   mesh.visible = false;
