@@ -8,12 +8,14 @@
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
       canvas { display: block; width: 100vw; height: 100vh; outline: none; }
       #hud { position: fixed; left: 12px; top: 10px; color: #d8dce6; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre; text-shadow: 0 1px 2px #000; pointer-events: none; }
+      #race { position: fixed; left: 0; right: 0; bottom: 34px; text-align: center; color: #eef1f7; font: 600 22px/1.4 ui-monospace, Menlo, monospace; white-space: pre; text-shadow: 0 1px 6px #000; pointer-events: none; font-variant-numeric: tabular-nums; }
       #credit { position: fixed; right: 8px; bottom: 6px; color: #8a90a0; font: 11px system-ui, sans-serif; }
     </style>
   </head>
   <body>
     <canvas id="scene" tabindex="0"></canvas>
     <div id="hud">Loading…</div>
+    <div id="race"></div>
     <div id="credit">© OpenStreetMap contributors · Københavns Kommune · SDFI</div>
     <script type="module" src="/src/street/main.js"></script>
   </body>

@@ -74,6 +74,14 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
   reads a blurrier copy of them.
 - The municipality's trees stand along the streets, each a trunk and a crown of its measured
   height and width, in plain shapes. A building stops the car when it is driven by hand.
+- There are three routes to drive against the clock (`?route=harbour`, `bredgade`, `bridges`; N
+  goes to the next): the shortest way along OSM's roads between two places, marked with a light
+  every ten metres and a gate of light at the end. The clock starts when the car moves, R starts
+  again, and the best time by hand is kept in the browser. P hands the wheel to the autopilot.
+  One-way streets are not known to it. `?at=lon,lat` and `?road=Name` drive about without a route.
+- The car slides when turned hard at speed or with the handbrake (space), leans in bends, and casts
+  a shadow in every lamp's light: the lamp light asks whether the car's box is in the way.
+  `src/street/drive.js` and `route.js` are plain arithmetic, with tests.
 - The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
 
 Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.

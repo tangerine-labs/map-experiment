@@ -3,8 +3,8 @@
 // kind of surface, the street lamps are lights, and the frame goes through
 // screen-space reflections, ambient occlusion and bloom. A car drives on it.
 //
-//   arrows / WASD   drive          space  brake
-//   P               autopilot along the longest road
+//   arrows / WASD   drive          space  handbrake
+//   P               autopilot along the route          R  start again          N  next route
 //   C               camera: chase, bonnet, high
 //   1 2 3 4 5 6     reflections, occlusion, bloom, wet ground, smooth edges, mirrored surroundings on and off
 //
@@ -61,10 +61,14 @@ import { loadTrees } from '../data/trees.js';
 import { createFrame } from '../geo/projection.js';
 import { SURFACES, surfaceIndex } from '../materials.js';
 import { PROPERTIES, buildingColour } from '../modes.js';
+import { HEIGHT, LENGTH, WIDTH, createCar } from './car.js';
+import { WHEELBASE, ahead, bump, follow as steerAlong, forwardSpeed, parked, step } from './drive.js';
 import { createLampLight } from './lamplight.js';
+import { DRIVABLE, ROUTES, clock, createGraph, nearestNode, pathLength, shortestPath } from './route.js';
 import { loadWorld } from './world.js';
 
 const DATA = `${import.meta.env.BASE_URL}data/`;
+const race = document.getElementById('race');
 const OVERLAYS = `${import.meta.env.BASE_URL}overlays/`;
 const query = new URLSearchParams(location.search);
 const hud = document.getElementById('hud');
@@ -90,12 +94,15 @@ const LAMP_COLOUR = '#ffcf9a';
 const LAMP_CANDELA = 130;
 const LAMP_REACH = 45; // metres a lamp lights
 const LAMPS_LIT = Number(query.get('lit')) || (query.get('lights') === 'plain' ? 24 : 160);
-const BUILDING_REACH = 1100; // metres from the start that buildings are loaded within
+const BUILDING_REACH = 600; // metres from the way to be driven that buildings are loaded within
 const FOG = '#0b0e15';
 const PROBE_SIZE = 128; // pixels along a side of each of the six pictures of the surroundings
 const PROBE_EVERY = 20; // frames between drawing them anew
 // Where the drive starts, as longitude and latitude: ?at=12.59,55.68. Nyhavn unless said.
-const START = (query.get('at') ?? '12.5905,55.6800').split(',').map(Number);
+// A route to drive against the clock (?route=harbour, and the first of them if nothing is asked for),
+// or, with ?at=lon,lat or ?road=Name, somewhere to drive about.
+const ROUTE = query.has('at') || query.has('road') ? null : (ROUTES.find((route) => route.id === query.get('route')) ?? ROUTES[0]);
+const START = ROUTE ? [(ROUTE.from[0] + ROUTE.to[0]) / 2, (ROUTE.from[1] + ROUTE.to[1]) / 2] : (query.get('at') ?? '12.5905,55.6800').split(',').map(Number);
 
 const wetness = uniform(1);
 
@@ -145,7 +152,7 @@ function addGround(scene, ground, lamplight) {
   return decks;
 }
 
-async function addBuildings(scene, manifest, frame, [x, z], lamplight) {
+async function addBuildings(scene, manifest, frame, path, lamplight) {
   const tiling = createBuildingTiling(manifest.buildings).detail;
   const material = new MeshStandardNodeMaterial({ side: DoubleSide, shadowSide: DoubleSide, vertexColors: true, flatShading: true });
   const surface = attribute('surface', 'vec2');
@@ -154,7 +161,11 @@ async function addBuildings(scene, manifest, frame, [x, z], lamplight) {
   material.emissiveNode = lamplight.light({ albedo: attribute('color', 'vec3'), roughness: surface.x, metalness: surface.y });
   const loader = new GLTFLoader();
   const colour = new Color();
-  const keys = tiling.near(...frame.toUtm(x, z), BUILDING_REACH);
+  // The tiles near any part of the way, looked for every 200 m or so along it.
+  const stops = [path[0]];
+  for (const point of path) if (Math.hypot(point[0] - stops.at(-1)[0], point[2] - stops.at(-1)[2]) > 200) stops.push(point);
+  stops.push(path.at(-1));
+  const keys = [...new Set(stops.flatMap(([x, , z]) => tiling.near(...frame.toUtm(x, z), BUILDING_REACH)))];
   const meshes = [];
   await Promise.all(
     keys.map(async (key) => {
@@ -363,56 +374,6 @@ function createLamps(scene, lamps) {
   };
 }
 
-function createCar(scene) {
-  const car = new Group();
-  const paint = new MeshPhysicalNodeMaterial({ color: '#a80f1c', metalness: 0.7, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04 });
-  const glass = new MeshPhysicalNodeMaterial({ color: '#05070a', metalness: 0, roughness: 0.03 });
-  const rubber = new MeshStandardNodeMaterial({ color: '#0c0c0d', roughness: 0.9 });
-  const add = (geometry, material, x, y, z) => {
-    const mesh = new Mesh(geometry, material);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = mesh.receiveShadow = true;
-    car.add(mesh);
-    return mesh;
-  };
-  // The car faces along +x.
-  add(new BoxGeometry(4.3, 0.55, 1.8), paint, 0, 0.6, 0);
-  add(new BoxGeometry(2.1, 0.5, 1.6), glass, -0.25, 1.1, 0);
-  add(new BoxGeometry(1.9, 0.05, 1.55), paint, -0.25, 1.37, 0);
-  const wheel = new CylinderGeometry(0.33, 0.33, 0.24, 16).rotateX(Math.PI / 2);
-  for (const [x, z] of [[1.35, 0.82], [1.35, -0.82], [-1.35, 0.82], [-1.35, -0.82]]) add(wheel, rubber, x, 0.33, z);
-
-  const glow = (colour, strength) => {
-    const material = new MeshBasicNodeMaterial();
-    material.colorNode = vec3(...new Color(colour).toArray()).mul(strength);
-    return material;
-  };
-  const white = glow('#dfe8ff', 12);
-  const red = glow('#ff1408', 3);
-  for (const z of [0.62, -0.62]) {
-    add(new BoxGeometry(0.06, 0.14, 0.36), white, 2.16, 0.68, z).castShadow = false;
-    add(new BoxGeometry(0.06, 0.12, 0.42), red, -2.16, 0.72, z).castShadow = false;
-    const beam = new SpotLight('#dfe8ff', 1100, 90, 0.42, 0.8, 2);
-    beam.position.set(2.2, 0.7, z);
-    beam.target.position.set(30, -1.6, z * 1.4);
-    car.add(beam, beam.target);
-    if (z > 0) {
-      beam.castShadow = true;
-      beam.shadow.mapSize.set(1024, 1024);
-      beam.shadow.camera.near = 0.5;
-      beam.shadow.camera.far = 90;
-      beam.shadow.bias = -0.0005;
-    }
-  }
-  const tail = new PointLight('#ff1408', 3, 8, 2);
-  tail.position.set(-2.5, 0.7, 0);
-  car.add(tail);
-  scene.add(car);
-  return car;
-}
-
-const DRIVABLE = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified']);
-
 // The road to carry on along from the end of one: the road that starts or ends
 // there and turns the least, as { road, along, direction }, or null at a dead end.
 function nextRoad(roads, current, [x, , z], heading) {
@@ -423,17 +384,68 @@ function nextRoad(roads, current, [x, , z], heading) {
       const p = road.points[at];
       if (Math.hypot(p[0] - x, p[2] - z) > 1.5) continue;
       const q = road.points[at + direction];
-      const turn = Math.abs(Math.atan2(Math.sin(Math.atan2(q[2] - p[2], q[0] - p[0]) - heading), Math.cos(Math.atan2(q[2] - p[2], q[0] - p[0]) - heading)));
-      if (!best || turn < best.turn) best = { road, along: at + direction, direction, turn };
+      const way = Math.atan2(q[2] - p[2], q[0] - p[0]) - heading;
+      const turn = Math.abs(Math.atan2(Math.sin(way), Math.cos(way)));
+      if (!best || turn < best.turn) best = { road, direction, turn };
     }
   }
   return best && best.turn < 2.4 ? best : null;
 }
 
-// The longest road that passes within `reach` metres of a point, as a line to drive along.
+// Somewhere to drive when no route is asked for: from the middle of a road to
+// its end, and on along the roads that turn the least, for `length` metres.
+function wander(roads, first, length = 4000) {
+  const path = first.points.slice(Math.floor(first.points.length / 2));
+  let road = first;
+  const seen = new Set([first]);
+  while (pathLength(path) < length) {
+    const [q, p] = [path.at(-2), path.at(-1)];
+    const next = nextRoad(roads, road, p, Math.atan2(p[2] - q[2], p[0] - q[0]));
+    if (!next || seen.has(next.road)) break;
+    seen.add((road = next.road));
+    path.push(...(next.direction > 0 ? road.points : [...road.points].reverse()).slice(1));
+  }
+  return path;
+}
+
+// The longest road that passes within `reach` metres of a point.
 function longestRoad(roads, [x, z], reach = 350) {
-  const length = (points) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - points[i][0], p[2] - points[i][2]), 0);
-  return roads.filter((road) => DRIVABLE.has(road.kind) && !road.bridge && road.points.some((p) => Math.hypot(p[0] - x, p[2] - z) < reach)).map((road) => ({ road, length: length(road.points) })).sort((a, b) => b.length - a.length)[0];
+  return roads.filter((road) => DRIVABLE.has(road.kind) && !road.bridge && road.points.length > 3 && road.points.some((p) => Math.hypot(p[0] - x, p[2] - z) < reach)).sort((a, b) => pathLength(b.points) - pathLength(a.points))[0];
+}
+
+// What marks a route on the ground: a small light every ten metres along it,
+// and a gate of two posts of light where it ends. Returns the gate, to be shown or not.
+function markRoute(scene, path) {
+  const glow = (colour, strength) => {
+    const material = new MeshBasicNodeMaterial();
+    material.colorNode = vec3(...new Color(colour).toArray()).mul(strength);
+    return material;
+  };
+  const places = [];
+  let left = 0;
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]];
+    const span = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    for (; left < span; left += 10) places.push(a.map((v, k) => v + ((b[k] - v) * left) / span));
+    left -= span;
+  }
+  const studs = new InstancedMesh(new BoxGeometry(0.3, 0.05, 0.3), glow('#5fd0ff', 7), places.length);
+  const matrix = new Matrix4();
+  places.forEach(([x, y, z], i) => studs.setMatrixAt(i, matrix.makeTranslation(x, y + 0.03, z)));
+  studs.frustumCulled = false;
+  scene.add(studs);
+
+  const [q, end] = [path.at(-2), path.at(-1)];
+  const along = Math.atan2(end[2] - q[2], end[0] - q[0]);
+  const post = new CylinderGeometry(0.09, 0.09, 6, 8).translate(0, 3, 0);
+  const gate = new Group();
+  for (const side of [-1, 1]) {
+    const mesh = new Mesh(post, glow('#7dffb0', 9));
+    mesh.position.set(end[0] - Math.sin(along) * 5.5 * side, end[1], end[2] + Math.cos(along) * 5.5 * side);
+    gate.add(mesh);
+  }
+  scene.add(gate);
+  return gate;
 }
 
 async function start() {
@@ -458,11 +470,21 @@ async function start() {
   const decks = addGround(scene, world.ground, lamplight);
   const lamps = createLamps(scene, world.lamps);
 
-  // ?road=Knippelsbro starts on the longest stretch of that name, bridge or not.
-  const named = world.roads.filter((road) => road.name === query.get('road') && road.points.length > 2).sort((a, b) => b.points.length - a.points.length)[0];
-  const route = named ? { road: named } : longestRoad(world.roads, frame.lonLatToLocal(...START));
-  const from = route.road.points[Math.floor(route.road.points.length / 2)];
-  const buildings = await addBuildings(scene, manifest, frame, [from[0], from[2]], lamplight);
+  // The way to be driven: a route from its start to its end by the shortest way along the roads,
+  // or from the middle of a road onwards. ?road=Knippelsbro is the longest stretch of that name.
+  let path;
+  if (ROUTE) {
+    const graph = createGraph(world.roads);
+    const [a, b] = [ROUTE.from, ROUTE.to].map((lonLat) => nearestNode(graph, ...frame.lonLatToLocal(...lonLat)));
+    path = shortestPath(graph, a, b);
+    if (!path || path.length < 2) throw new Error(`There is no way along the roads for the route "${ROUTE.id}"`);
+  } else {
+    const named = world.roads.filter((road) => road.name === query.get('road') && road.points.length > 2).sort((x, y) => y.points.length - x.points.length)[0];
+    path = wander(world.roads, named ?? longestRoad(world.roads, frame.lonLatToLocal(...START)));
+  }
+  const from = path[0];
+  const gate = ROUTE ? markRoute(scene, path) : null;
+  const buildings = await addBuildings(scene, manifest, frame, path, lamplight);
   const tiles = buildings.length;
   const box = { x: boxX, z: boxZ, size: world.bounds.east - world.bounds.west };
   const solid = createSolid(buildings, box);
@@ -478,7 +500,8 @@ async function start() {
   scene.add(moon, moon.target);
   const moonFrom = new Vector3(-0.45, 0.6, 0.35).normalize().multiplyScalar(400);
 
-  const car = createCar(scene);
+  const model = createCar({ scene, lamplight });
+  const car = model.group;
 
   // What smooth surfaces mirror where the screen has nothing to show them: the
   // street around the car, drawn anew into six small pictures every so often.
@@ -579,18 +602,24 @@ async function start() {
   const keys = new Set();
   const views = ['chase', 'bonnet', 'high'];
   let view = query.get('view') ?? 'chase';
-  let auto = query.get('auto') !== '0';
+  // A route starts with the car standing at its start, for whoever drives; the autopilot is P.
+  let auto = query.has('auto') ? query.get('auto') !== '0' : !ROUTE;
   addEventListener('keydown', (event) => {
     keys.add(event.code);
     if (event.code === 'KeyP') auto = !auto;
     if (event.code === 'KeyC') view = views[(views.indexOf(view) + 1) % views.length];
+    if (event.code === 'KeyR') {
+      restart();
+      if (ROUTE) auto = false;
+    }
+    if (event.code === 'KeyN' && ROUTE) location.search = `?route=${ROUTES[(ROUTES.indexOf(ROUTE) + 1) % ROUTES.length].id}`;
     const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth', Digit6: 'probe', KeyL: 'baked' }[event.code];
     if (toggle) {
       on[toggle] = !on[toggle];
       compose();
     }
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
-      if (event.code !== 'Space' && event.code !== 'KeyP') auto = false;
+      if (event.code !== 'Space') auto = false;
       event.preventDefault();
     }
   });
@@ -610,72 +639,80 @@ async function start() {
     return hit ? Math.max(ground, hit.point.y) : ground;
   }
 
-  const state = { x: from[0], z: from[2], heading: 0, speed: 0, steer: 0, along: 0, direction: 1 };
-  // Where the autopilot is on its road: the index of the point it is heading for.
-  let road = route.road;
-  let points = road.points;
-  state.along = Math.floor(points.length / 2) + 1;
-  state.heading = Math.atan2(points[state.along][2] - from[2], points[state.along][0] - from[0]);
+  // The car (drive.js), the point of the way it is heading for, and the run against the clock:
+  // the clock starts when the car first moves and stops at the gate. A run the autopilot had
+  // a hand in is not a time to keep.
+  const state = parked(0, 0, 0);
+  const run = { along: 1, time: 0, going: false, done: false, helped: false, rolled: 0, lean: 0, squat: 0 };
+  const bestKey = `street-best-${ROUTE?.id}`;
+  let best = ROUTE ? Number(localStorage.getItem(bestKey)) || 0 : 0;
+  function restart() {
+    Object.assign(state, parked(from[0], from[2], Math.atan2(path[1][2] - from[2], path[1][0] - from[0])));
+    Object.assign(run, { along: 1, time: 0, going: false, done: false, helped: false });
+    car.position.y = from[1]; // on the road it starts on, which may be a bridge
+    settled = false;
+  }
 
+  const CORNERS = [[2.15, 0.9], [2.15, -0.9], [-2.15, 0.9], [-2.15, -0.9], [2.15, 0], [-2.15, 0]];
   function drive(dt) {
-    let throttle = 0;
-    let steer = 0;
+    let controls;
     if (auto) {
-      let target = points[state.along];
-      while (Math.hypot(target[0] - state.x, target[2] - state.z) < 6) {
-        if (state.along + state.direction < 0 || state.along + state.direction >= points.length) {
-          const next = nextRoad(world.roads, road, target, state.heading);
-          if (next) {
-            road = next.road;
-            points = road.points;
-            state.along = next.along - next.direction;
-            state.direction = next.direction;
-          } else {
-            state.direction *= -1;
-          }
-        }
-        state.along += state.direction;
-        target = points[state.along];
-      }
-      const wanted = Math.atan2(target[2] - state.z, target[0] - state.x);
-      const off = Math.atan2(Math.sin(wanted - state.heading), Math.cos(wanted - state.heading));
-      steer = Math.max(-1, Math.min(1, off * 2));
-      throttle = state.speed < (Math.abs(off) > 0.5 ? 5 : 13) ? 0.6 : 0;
+      controls = steerAlong(state, path, run.along);
+      run.along = controls.along;
+      if (run.going) run.helped = true;
     } else {
-      throttle = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 0.7 : 0);
-      steer = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0);
+      controls = {
+        throttle: (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0),
+        steer: (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0),
+      };
+      run.along = ahead(state, path, run.along);
     }
-    const brake = held('Space') ? 14 : 0;
-    state.speed += (throttle * 7 - state.speed * 0.12 - Math.sign(state.speed) * (brake + 0.3)) * dt;
-    if (Math.abs(state.speed) < 0.05 && !throttle) state.speed = 0;
-    const limit = 0.55 / (1 + Math.abs(state.speed) * 0.06);
-    state.steer += (steer * limit - state.steer) * Math.min(1, dt * 6);
-    state.heading += (state.speed / 2.7) * Math.tan(state.steer) * dt;
-    const nx = state.x + Math.cos(state.heading) * state.speed * dt;
-    const nz = state.z + Math.sin(state.heading) * state.speed * dt;
+    const before = forwardSpeed(state);
+    const next = step(state, { ...controls, handbrake: held('Space') }, dt);
     // A building stops the car, when it is driven by hand: the autopilot keeps to the roads,
     // and some of those pass through gateways.
-    const c = Math.cos(state.heading);
-    const d = Math.sin(state.heading);
-    const hit = !auto && [[2.15, 0.9], [2.15, -0.9], [-2.15, 0.9], [-2.15, -0.9], [2.15, 0], [-2.15, 0]].some(([along, across]) => solid(nx + c * along - d * across, nz + d * along + c * across));
-    if (hit) {
-      state.speed *= -0.25;
-    } else {
-      state.x = nx;
-      state.z = nz;
-    }
-
     const cos = Math.cos(state.heading);
     const sin = Math.sin(state.heading);
+    if (!auto && CORNERS.some(([along, across]) => solid(next.x + cos * along - sin * across, next.z + sin * along + cos * across))) bump(state);
+    else Object.assign(state, next);
+
+    const speed = forwardSpeed(state);
+    if (ROUTE && !run.done) {
+      if (!run.going && Math.abs(speed) > 0.3) {
+        run.going = true;
+        run.helped = auto;
+      }
+      if (run.going) run.time += dt;
+      const end = path.at(-1);
+      if (Math.hypot(end[0] - state.x, end[2] - state.z) < 7 && Math.abs(end[1] - car.position.y) < 3) {
+        run.done = true;
+        if (!run.helped && (!best || run.time < best)) {
+          best = run.time;
+          localStorage.setItem(bestKey, String(best));
+        }
+      }
+    }
+
     const y = surfaceAt(state.x, state.z, car.position.y);
-    const pitch = Math.atan2(surfaceAt(state.x + cos * 1.35, state.z + sin * 1.35, y) - surfaceAt(state.x - cos * 1.35, state.z - sin * 1.35, y), 2.7);
+    const pitch = Math.atan2(surfaceAt(state.x + cos * 1.35, state.z + sin * 1.35, y) - surfaceAt(state.x - cos * 1.35, state.z - sin * 1.35, y), WHEELBASE);
     car.position.set(state.x, y, state.z);
     car.rotation.set(0, -state.heading, pitch, 'YZX');
+    // The body leans out of a bend and sits back as it pulls away.
+    const ease = Math.min(1, dt * 2.5);
+    const sideways = (speed * speed * Math.tan(state.steer)) / WHEELBASE;
+    run.rolled += speed * dt;
+    run.lean += (Math.max(-0.07, Math.min(0.07, sideways * 0.006)) - run.lean) * ease;
+    run.squat += (Math.max(-0.03, Math.min(0.03, ((speed - before) / Math.max(dt, 1e-3)) * 0.003)) - run.squat) * ease;
+    model.pose(state.steer, run.rolled, run.lean, run.squat);
+    lamplight.setCar([state.x, y + HEIGHT / 2 + 0.06, state.z], state.heading, [LENGTH / 2, HEIGHT / 2 - 0.06, WIDTH / 2]);
+    if (gate) gate.visible = !run.done || Math.floor(performance.now() / 250) % 2 === 0;
   }
+
+  let settled = false;
+  restart();
 
   const eye = new Vector3();
   const look = new Vector3();
-  let settled = false;
   function follow(dt) {
     const cos = Math.cos(state.heading);
     const sin = Math.sin(state.heading);
@@ -686,6 +723,12 @@ async function start() {
     const ease = settled && view !== 'bonnet' ? Math.min(1, dt * 5) : 1;
     settled = true;
     camera.position.lerp(eye, ease);
+    // The faster, the wider the view.
+    const fov = 58 + Math.min(16, Math.abs(forwardSpeed(state)) * 0.4);
+    if (Math.abs(camera.fov - fov) > 0.05) {
+      camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
+      camera.updateProjectionMatrix();
+    }
     camera.lookAt(look);
     moon.target.position.set(Math.round(state.x / 4) * 4, y, Math.round(state.z / 4) * 4);
     moon.position.copy(moon.target.position).add(moonFrom);
@@ -699,7 +742,7 @@ async function start() {
   const describe = () =>
     [
       `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
-      `${(state.speed * 3.6).toFixed(0)} km/h on ${road.name ?? road.kind}${auto ? '   (autopilot, P)' : ''}`,
+      `${ROUTE ? `${ROUTE.name}, ${(pathLength(path) / 1000).toFixed(2)} km   R again   N next route   ` : ''}P autopilot ${auto ? 'on' : 'off'}`,
       `${world.lamps.count} lamps: ${on.baked ? 'all lit, stopped by buildings' : `${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m, through buildings`} (L)   ${tiles} building tiles   ${trees} trees`,
       `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   6 mirror the surroundings ${on.probe ? 'on' : 'off'}   C camera: ${view}`,
     ].join('\n');
@@ -720,7 +763,14 @@ async function start() {
       since = now;
       hud.textContent = describe();
     }
-    window.__street = { fps, state, solid, ready: true };
+    if (race) {
+      const left = pathLength([[state.x, 0, state.z], ...path.slice(run.along)]);
+      const kmh = `${Math.abs(forwardSpeed(state) * 3.6).toFixed(0)} km/h`;
+      if (!ROUTE) race.textContent = kmh;
+      else if (run.done) race.textContent = `${clock(run.time)}${run.helped ? '  (autopilot)' : best === run.time ? '  best' : ''}\nR to go again`;
+      else race.textContent = `${clock(run.time)}   ${kmh}   ${left.toFixed(0)} m to go${best ? `   best ${clock(best)}` : ''}${run.going ? '' : '\nW or ↑ to go'}`;
+    }
+    window.__street = { fps, state, run, solid, speed: forwardSpeed(state), ready: true };
   });
 }
 

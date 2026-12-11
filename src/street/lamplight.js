@@ -9,7 +9,10 @@
 // image: one texel per lamp with its place, one row per lamp with its ring of
 // distances, and a grid over the ground that lists, cell by cell, the lamps
 // that reach it. A surface is lit by the lamps of its cell.
-import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, NearestFilter, RedFormat, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three/webgpu';
+//
+// The car casts a shadow in every lamp's light: a point is in it if the straight
+// line from the point to the lamp passes through the car's box.
+import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, NearestFilter, RedFormat, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector2, Vector3 } from 'three/webgpu';
 import { Fn, atan, cameraPosition, float, int, ivec2, normalWorld, positionWorld, smoothstep, texture, textureLoad, uniform, vec2, vec3 } from 'three/tsl';
 
 const CELL = 32; // metres across a cell of the grid
@@ -33,8 +36,8 @@ function data(array, width, height, { format = RGBAFormat, type = FloatType, fil
  * ground they are on, { x, z, size } in the viewer's frame. `reach` is how far
  * a lamp lights, in metres. Returns
  *
- *   light({ albedo, roughness, metalness })  the lamps' light off a surface, as a
- *                                            node to add to what the material shows
+ *   light({ albedo, roughness, metalness, shaded })  the lamps' light off a surface, as a node to add
+ *                                            to what the material shows; `shaded` false for the car itself
  *   strength                                 a uniform: candela of every lamp
  *   colour                                   a uniform: the light's colour
  */
@@ -75,9 +78,28 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
 
   const strength = uniform(candela);
   const tint = uniform(colour);
+  // The car's box: its middle, the way it faces (cosine and sine of its heading) and half its size.
+  const carPlace = uniform(new Vector3(0, -1000, 0));
+  const carTurn = uniform(new Vector2(1, 0));
+  const carHalf = uniform(new Vector3(1, 1, 1));
+  // A direction or a difference of places, seen from the car: along it, up, across it.
+  const fromCar = (v) => vec3(v.x.mul(carTurn.x).add(v.z.mul(carTurn.y)), v.y, v.z.mul(carTurn.x).sub(v.x.mul(carTurn.y)));
+  // Whether the line from P to P + reach passes through the car's box: 0 if it does, 1 if not.
+  const clearOfCar = Fn(([P, reachTo]) => {
+    const from = fromCar(P.sub(carPlace));
+    const way = fromCar(reachTo);
+    const safe = way.abs().max(1e-5).mul(way.sign().add(way.sign().abs().oneMinus()));
+    const a = carHalf.negate().sub(from).div(safe);
+    const b = carHalf.sub(from).div(safe);
+    const near = a.min(b);
+    const far = a.max(b);
+    const enter = near.x.max(near.y).max(near.z).max(0);
+    const leave = far.x.min(far.y).min(far.z).min(1);
+    return smoothstep(-0.02, 0.02, enter.sub(leave));
+  });
 
   // The light of the lamp numbered `index` (below zero: none) off a surface.
-  const one = Fn(([index, P, N, V, albedo, rough, metal]) => {
+  const one = Fn(([index, P, N, V, albedo, rough, metal, shaded]) => {
     const i = int(index.max(0));
     const lamp = textureLoad(placeTexture, ivec2(i.mod(ACROSS), i.div(ACROSS))).xyz;
     const toLamp = lamp.sub(P);
@@ -92,7 +114,7 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
     // Falls off with the square of the distance, and to nothing at `reach`.
     const window = distance.div(reach).pow(4).oneMinus().max(0).pow(2);
     const NdotL = N.dot(l).max(0);
-    const arriving = strength.div(distance.mul(distance)).mul(window).mul(open).mul(NdotL);
+    const arriving = strength.div(distance.mul(distance)).mul(window).mul(open).mul(NdotL).mul(shaded.greaterThan(0.5).select(clearOfCar(P, toLamp), float(1)));
 
     const h = l.add(V).normalize();
     const NdotV = N.dot(V).max(0.001);
@@ -110,7 +132,7 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
     return index.lessThan(0).select(vec3(0), scattered.add(mirrored).mul(arriving));
   });
 
-  function light({ albedo, roughness, metalness }) {
+  function light({ albedo, roughness, metalness, shaded = true }) {
     return Fn(() => {
       const P = positionWorld;
       const N = normalWorld;
@@ -119,11 +141,22 @@ export function createLampLight({ lamps, box, reach, colour, candela }) {
       const sum = vec3(0).toVar();
       for (let texel = 0; texel < SLOTS / 4; texel++) {
         const listed = textureLoad(gridTexture, ivec2(cell.x.mul(SLOTS / 4).add(texel), cell.y));
-        for (const index of [listed.x, listed.y, listed.z, listed.w]) sum.addAssign(one(index, P, N, V, albedo, roughness, metalness));
+        for (const index of [listed.x, listed.y, listed.z, listed.w]) sum.addAssign(one(index, P, N, V, albedo, roughness, metalness, float(shaded ? 1 : 0)));
       }
       return sum.mul(tint);
     })();
   }
 
-  return { light, strength, colour: tint, stats: { cells, fullest, dropped } };
+  return {
+    light,
+    strength,
+    colour: tint,
+    /** Where the car is, for its shadow: its middle [x, y, z], its heading and half its length, height and width. */
+    setCar([x, y, z], heading, [length, height, width]) {
+      carPlace.value.set(x, y, z);
+      carTurn.value.set(Math.cos(heading), Math.sin(heading));
+      carHalf.value.set(length, height, width);
+    },
+    stats: { cells, fullest, dropped },
+  };
 }
