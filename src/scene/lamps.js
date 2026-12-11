@@ -1,6 +1,7 @@
-// Draws the light of the street lamps: under every lamp of the municipality's
-// register a pool of warm light on the ground, and nothing else. No lamp lights
-// a wall, a roof or a tree, and no mast is drawn.
+// Draws the street lamps: under every lamp of the municipality's register a pool
+// of warm light on the ground, and near the camera the lamp itself, a mast of
+// the register's height with a head that glows. The light on the buildings is
+// not drawn here but by the buildings (lamplight.js); no lamp lights a tree.
 //
 // The pools are one shape drawn once per lamp (instanced): a square lying on the
 // ground, which adds its light to what is under it. How the light falls off
@@ -16,10 +17,17 @@
 // moved or turned a little: those in view, each dimmed by the haze between it
 // and the camera, since a square that adds light cannot be hazed like a solid
 // thing. Nothing is done per frame while the view stands still.
+//
+// The masts and heads are plain shapes, as in the street spike: the register
+// says how tall a mast is and nothing of what it or its lamp looks like. A head
+// is light added to the picture, like a pool; one that would be smaller than a
+// pixel is drawn as large as one and dimmer, and from further away not at all,
+// nor is a mast too thin to show.
 import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CylinderGeometry,
   DataTexture,
   Frustum,
   InstancedBufferAttribute,
@@ -30,6 +38,7 @@ import {
   MeshBasicNodeMaterial,
   PerspectiveCamera,
   Sphere,
+  SphereGeometry,
   Vector3,
 } from 'three/webgpu';
 import { poolLight, poolPlane, poolSize } from '../geo/lamp.js';
@@ -43,6 +52,15 @@ export const POOL_REACH = 3;
 export const POOL_BRIGHTNESS = 0.42;
 /** The colour of the light, as on screen: the warm white of a street lamp. */
 export const LAMP_COLOUR = '#ffc46b';
+
+/** A lamp's head, a ball of this radius in metres at the top of its mast, and the mast's at its top and its foot. */
+export const HEAD_RADIUS = 0.24;
+const MAST_RADIUS = [0.05, 0.08];
+const MAST_COLOUR = '#191a1c'; // as on screen: dark metal by night
+
+const LEAST_HEAD = 1; // a head is drawn at least this many pixels in radius, and dimmer for it
+const FAINTEST_HEAD = 1 / 16; // and not at all below this share of its brightness
+const THINNEST_MAST = 0.5; // pixels across a mast, below which it is not drawn
 
 const LIFT = 0.12; // metres a pool lies above the plane of the ground, so the two are told apart
 const CELL = 250; // metres across a cell of the grid the lamps are sorted into
@@ -94,7 +112,7 @@ const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
  * ground, `squareAt(east, north)` the square kilometre of terrain a point lies
  * in, as [kx, ky], and `invalidate()` asks for a frame. Returns
  *
- *   show(on)                   draw the pools or not
+ *   show(on)                   draw the lamps and their pools or not
  *   settle(kx, ky)             say that the ground of a square has changed its shape
  *   step(view, viewport, camera)  call at the start of every frame: chooses the pools
  *                              to draw if the view has changed enough. `view` and
@@ -125,12 +143,30 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
   mesh.visible = false;
   mesh.renderOrder = 1;
   scene.add(mesh);
+
+  // The lamps themselves: light for the heads, dark metal for the masts.
+  const glow = new MeshBasicNodeMaterial({ transparent: true, blending: AdditiveBlending, depthWrite: false, fog: false });
+  glow.outputNode = screenOutput({ toneMapped: false, hazed: false });
+  const heads = new InstancedMesh(new SphereGeometry(1, 10, 6), glow, count);
+  heads.instanceColor = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+  heads.renderOrder = 2;
+  const metal = new MeshBasicNodeMaterial({ color: MAST_COLOUR, fog: false });
+  metal.outputNode = screenOutput({ toneMapped: false });
+  const masts = new InstancedMesh(new CylinderGeometry(MAST_RADIUS[0], MAST_RADIUS[1], 1, 6, 1, true).translate(0, 0.5, 0), metal, count);
+  const trianglesOf = (geometry) => geometry.index.count / 3;
+  for (const posts of [heads, masts]) {
+    posts.count = 0;
+    posts.frustumCulled = false;
+    posts.visible = false;
+    scene.add(posts);
+  }
   const tone = [1, 3, 5].map((at) => parseInt(LAMP_COLOUR.slice(at, at + 2), 16) / 255);
 
   // Per lamp: where it stands, the radius of its pool, and the plane of the ground there.
   const { x, z } = lamps;
   const radius = new Float32Array(count);
   const plane = new Float32Array(count * 3); // height, rise per metre eastward and southward
+  const foot = new Float32Array(count); // the ground at the mast
   const byCell = new Map(); // "column/row" -> its lamps
   const squares = new Map(); // "kx/ky" -> the lamps on that square of terrain
   const into = (map, key, i) => (map.get(key) ?? map.set(key, []).get(key)).push(i);
@@ -144,6 +180,7 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
     const step = radius[i] / 2;
     const at = (dx, dz) => heightAt(...frame.toUtm(x[i] + dx, z[i] + dz));
     const { height, eastward, southward, lift } = poolPlane(at(0, 0), at(step, 0), at(-step, 0), at(0, -step), at(0, step), step);
+    foot[i] = at(0, 0);
     plane[i * 3] = height + lift + LIFT;
     plane[i * 3 + 1] = eastward;
     plane[i * 3 + 2] = southward;
@@ -172,7 +209,7 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
   const frustum = new Frustum();
   const matrix = new Matrix4();
   const forward = new Vector3();
-  const drawn = { pools: 0, cells: 0, choices: 0, settled: 0, longest: 0 };
+  const drawn = { pools: 0, heads: 0, masts: 0, cells: 0, choices: 0, settled: 0, longest: 0 };
 
   // The camera's view with a margin around it, as a frustum.
   function viewOf(camera) {
@@ -214,7 +251,22 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
     const { x: fx, y: fy, z: fz } = forward;
     const matrices = mesh.instanceMatrix.array;
     const colours = mesh.instanceColor.array;
+    const headMatrices = heads.instanceMatrix.array;
+    const headColours = heads.instanceColor.array;
+    const mastMatrices = masts.instanceMatrix.array;
+    // A matrix that scales by `across` and `up` and moves to a place.
+    const put = (matrices, o, across, up, px, py, pz) => {
+      matrices.fill(0, o, o + 16);
+      matrices[o] = matrices[o + 10] = across;
+      matrices[o + 5] = up;
+      matrices[o + 12] = px;
+      matrices[o + 13] = py;
+      matrices[o + 14] = pz;
+      matrices[o + 15] = 1;
+    };
     let n = 0;
+    let nHeads = 0;
+    let nMasts = 0;
     let shown = 0;
     for (const cell of cells) {
       if (!frustum.intersectsSphere(cell.sphere)) continue;
@@ -251,16 +303,38 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
         colours[n * 3 + 1] = linear(tone[1] * bright);
         colours[n * 3 + 2] = linear(tone[2] * bright);
         n++;
+
+        // The lamp itself, where it is large enough on screen to show.
+        const top = foot[i] + lamps.mast[i];
+        const across = pixel * Math.max((x[i] - cx) * fx + (top - cy) * fy + (z[i] - cz) * fz, camera.near);
+        const [ball, glowing] = poolSize(HEAD_RADIUS, LEAST_HEAD * across);
+        if (glowing < FAINTEST_HEAD) continue;
+        put(headMatrices, nHeads * 16, ball, ball, x[i], top, z[i]);
+        // As a pool: its fading out with distance, and the haze, are in its brightness.
+        const lit = clear * Math.min(1, (glowing - FAINTEST_HEAD) / (3 * FAINTEST_HEAD)) * glowing;
+        headColours[nHeads * 3] = linear(tone[0] * lit);
+        headColours[nHeads * 3 + 1] = linear(tone[1] * lit);
+        headColours[nHeads * 3 + 2] = linear(tone[2] * lit);
+        nHeads++;
+        if (MAST_RADIUS[0] + MAST_RADIUS[1] < THINNEST_MAST * across) continue;
+        put(mastMatrices, nMasts * 16, 1, lamps.mast[i] - HEAD_RADIUS, x[i], foot[i], z[i]);
+        nMasts++;
       }
     }
     mesh.count = n;
-    for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
+    heads.count = nHeads;
+    masts.count = nMasts;
+    for (const [attribute, length] of [[mesh.instanceMatrix, n], [mesh.instanceColor, n], [heads.instanceMatrix, nHeads], [heads.instanceColor, nHeads], [masts.instanceMatrix, nMasts]]) {
       attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, n * attribute.itemSize);
+      attribute.addUpdateRange(0, length * attribute.itemSize);
       attribute.needsUpdate = true;
     }
     mesh.visible = visible && n > 0;
+    heads.visible = visible && nHeads > 0;
+    masts.visible = visible && nMasts > 0;
     drawn.pools = n;
+    drawn.heads = nHeads;
+    drawn.masts = nMasts;
     drawn.cells = shown;
     drawn.choices++;
     drawn.longest = Math.max(drawn.longest, performance.now() - started);
@@ -270,7 +344,7 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
     show(on) {
       if (on === visible) return;
       visible = on;
-      mesh.visible = on && mesh.count > 0;
+      for (const part of [mesh, heads, masts]) part.visible = on && part.count > 0;
       last = null;
       invalidate();
     },
@@ -294,6 +368,7 @@ export function createLampScene({ scene, frame, lamps, heightAt, squareAt, inval
       if (moved(view, viewport, camera)) choose(view, viewport, camera);
     },
 
-    stats: () => ({ lamps: count, ...drawn }),
+    /** What is drawn, and of how many triangles a pool, a head and a mast are. */
+    stats: () => ({ lamps: count, ...drawn, triangles: { pool: 2, head: trianglesOf(heads.geometry), mast: trianglesOf(masts.geometry) } }),
   };
 }

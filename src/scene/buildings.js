@@ -19,6 +19,7 @@ import {
   MeshStandardNodeMaterial,
   NearestFilter,
 } from 'three/webgpu';
+import { attribute, cameraPosition, positionWorld, smoothstep, texture, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { visibleRuns } from '../data/buildings.js';
 import { SURFACES, surfaceIndex } from '../materials.js';
@@ -27,6 +28,12 @@ import { screenOutput } from './output.js';
 
 const REFLECTION = 1; // how strongly buildings mirror the sky, times the scene's own setting
 const SHADOW_SLOPE = 2; // how far a face is moved back in the shadow map, in steps of its own slope there
+// A lamp shows as a glint in a smooth wall up to the first of these distances from the camera, in
+// metres, and not at all from the second: further off the wall is only lit, more or less.
+const GLINT = [400, 900];
+// And the wall is lit by the lamps up to the first of these distances, and not from the second:
+// from there a lamp's light on a wall is smaller than a pixel, and nothing is worked out for it.
+const LAMPLIT = [1400, 2200];
 const MAX_SLOTS = 255; // tiles that can be told apart when picking
 
 // A screen colour channel (0 to 255) as the linear light the renderer works in, 0 to 65535.
@@ -100,6 +107,7 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
   let mode = 'plain';
   let lit = new Set(); // ids of highlighted buildings
   let detailOn = true;
+  let lamplit = null; // the lamps whose light the material shows, and the node that works it out
 
   const partsOver = (coarseKey) => {
     if (!covered.has(coarseKey)) covered.set(coarseKey, new Set());
@@ -253,6 +261,27 @@ export function createBuildingScene({ scene, pickScene, frame, tiling, invalidat
       for (const tile of tiles.detail.values()) tile.holder.visible = tile.pickHolder.visible = on;
       for (const key of tiles.coarse.keys()) cover(key);
       reshaped();
+      invalidate();
+    },
+
+    /**
+     * Light the buildings with the street lamps as well, or with null no longer.
+     * `lamplight` is from lamplight.js. The material is made anew for it, once:
+     * by day it works out nothing for a lamp.
+     */
+    setLampLight(lamplight) {
+      if ((lamplit?.lamplight ?? null) === lamplight) return;
+      if (lamplight) {
+        const surface = texture(surfaces, uv());
+        const away = cameraPosition.distance(positionWorld);
+        const near = smoothstep(GLINT[0], GLINT[1], away).oneMinus();
+        const share = smoothstep(LAMPLIT[0], LAMPLIT[1], away).oneMinus();
+        lamplit = { lamplight, node: lamplight.light({ albedo: attribute('color', 'vec3'), roughness: surface.g, metalness: surface.b, near, share }) };
+      } else {
+        lamplit = null;
+      }
+      material.emissiveNode = lamplit?.node ?? null;
+      material.needsUpdate = true;
       invalidate();
     },
 

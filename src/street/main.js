@@ -66,7 +66,7 @@ import { SURFACES, surfaceIndex } from '../materials.js';
 import { PROPERTIES, buildingColour } from '../modes.js';
 import { HEIGHT, LENGTH, WIDTH, createCar } from './car.js';
 import { WHEELBASE, ahead, bump, follow as steerAlong, forwardSpeed, parked, step } from './drive.js';
-import { createLampLight } from './lamplight.js';
+import { createLampLight } from '../scene/lamplight.js';
 import { createPace, shareFor } from './pace.js';
 import { DRIVABLE, ROUTES, clock, createGraph, nearestNode, pathLength, shortestPath } from './route.js';
 import { loadWorld } from './world.js';

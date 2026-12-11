@@ -2,6 +2,7 @@
 // (scripts/build_ground_vectors.py), the terrain's heights under them, the roads'
 // centre lines, the buildings' detail tiles and the street lamps. No three here
 // but the typed arrays it will be handed.
+import { parseLampLight } from '../data/lamplight.js';
 import { parseHeights } from '../data/terrain.js';
 import { createTiling, heightIn } from '../geo/grid.js';
 
@@ -85,13 +86,7 @@ export async function loadWorld({ base, overlays, manifest, frame, around, reach
 
   // The lamps of these squares, each with its ring of distances to the buildings around it.
   const { file } = manifest.lamps;
-  const table = await bytes(base + file);
-  const head = new DataView(table);
-  const all = head.getUint32(0, true);
-  const angles = head.getUint32(4, true);
-  const ringReach = head.getFloat32(8, true);
-  const places = new Float32Array(table, 12, all * 3);
-  const allRings = new Uint8Array(table, 12 + all * 12, all * angles);
+  const { count: all, angles, ringReach, places, rings: allRings } = parseLampLight(await bytes(base + file));
   const [left, bottom] = frame.toLocal(bounds.west, bounds.south);
   const [right, top] = frame.toLocal(bounds.east, bounds.north);
   const inside = [];

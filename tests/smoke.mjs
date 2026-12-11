@@ -9,7 +9,7 @@
 //   - every overlay can be switched on and off, the names of areas are shown,
 //     and the credits follow what is on;
 //   - the trees can be switched off and buildings recoloured;
-//   - night falls and lifts again, with the street lamps lit;
+//   - night falls and lifts again, with the street lamps lit and lighting the walls;
 //   - the keyboard, the double click and a drag move the view, and a drag
 //     selects nothing;
 //   - the details stay inside a phone's screen, and fingers move the view;
@@ -66,11 +66,13 @@ const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu'
 const errors = [];
 const elsewhere = [];
 const lampRequests = [];
+const lightRequests = [];
 const watch = (page) => {
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('request', (request) => !request.url().startsWith(base) && !request.url().startsWith('data:') && !request.url().startsWith('blob:') && elsewhere.push(request.url()));
   page.on('request', (request) => request.url().endsWith('lights.geojson') && lampRequests.push(request.url()));
+  page.on('request', (request) => request.url().endsWith('lamps.bin') && lightRequests.push(request.url()));
 };
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 watch(page);
@@ -613,6 +615,7 @@ check(twisted.turn < -15 && twisted.turn > -25 && still(twisted, 'turn'), `two f
 // The light changes, the lamps are fetched and their pools drawn, and then
 // nothing moves. The colour modes go on working, and day comes back.
 lampRequests.length = 0;
+lightRequests.length = 0;
 await open(VIEWS['inner-city']);
 await page.mouse.move(120, 60); // over the panel, so that nothing is hovered
 await page.evaluate(() => window.app.invalidate()); // a frame that does not draw the shadow map again
@@ -632,7 +635,7 @@ const brightness = () =>
   });
 const dayLight = await brightness();
 const dayDrawn = await page.evaluate(() => window.app.drawn());
-check(lampRequests.length === 0, 'the street lamps are not fetched by day');
+check(lampRequests.length === 0 && lightRequests.length === 0, 'the street lamps are not fetched by day');
 check(await page.evaluate(() => window.app.sky.preset() === 'day' && !window.app.state.get().night), 'the viewer opens by day');
 
 await page.check('#night input');
@@ -649,7 +652,18 @@ check(lampRequests.length === 1 && both.dots === both.lamps && both.pools > 100,
 await shot('night-lights');
 await switchOn([]);
 check(night.stats.lamps?.lamps > 20000 && night.stats.lamps.pools > 100 && night.stats.lamps.pools < night.stats.lamps.lamps, `pools of light are drawn under the lamps in view (${night.stats.lamps?.pools} of ${night.stats.lamps?.lamps})`);
-check(night.drawn.calls === dayDrawn.calls + 1 && night.drawn.triangles === dayDrawn.triangles + 2 * night.stats.lamps.pools, `in one draw call more than by day (${night.drawn.calls}), two triangles a pool`);
+const { pools, heads, masts, triangles: each } = night.stats.lamps;
+const lampCalls = 1 + (heads > 0) + (masts > 0);
+check(night.drawn.calls === dayDrawn.calls + lampCalls && night.drawn.triangles === dayDrawn.triangles + each.pool * pools + each.head * heads + each.mast * masts, `in ${lampCalls} draw calls more than by day (${night.drawn.calls}): the pools, and ${heads} heads and ${masts} masts of the lamps near the camera`);
+check(heads > 0 && heads < pools && masts <= heads, 'the lamps themselves are drawn only where they are large enough to show');
+// The lamps light the walls: the same picture without that light is darker.
+check(lightRequests.length === 1 && night.stats.walls?.lamps === night.stats.lamps.lamps, `what stops the lamps' light is fetched once, for the same ${night.stats.walls?.lamps} lamps`);
+const litWalls = await brightness();
+await page.evaluate(() => window.app.city.setLampLight(null));
+const unlitWalls = await brightness();
+await page.evaluate(() => window.app.city.setLampLight(window.app.night.wallLight()));
+check(litWalls.mean > unlitWalls.mean + 0.2, `the lamps light the walls (mean ${litWalls.mean.toFixed(2)} of 255 with their light on the buildings, ${unlitWalls.mean.toFixed(2)} without)`);
+check(Math.abs((await brightness()).mean - litWalls.mean) < 0.01, 'and the light comes back as it was');
 check(night.sky.strength === 0 && !night.drawn.shadows, 'no shadows are drawn at night');
 check(night.stats.lastChange < 100, `the change took ${night.stats.lastChange.toFixed(0)} ms (budget 100 ms)`);
 const nightLight = await brightness();

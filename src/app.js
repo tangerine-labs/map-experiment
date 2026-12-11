@@ -3,6 +3,7 @@
 // and the interface never touches three.
 import './style.css';
 import { loadBuildings } from './data/buildings.js';
+import { parseLampLight } from './data/lamplight.js';
 import { lampsOf } from './data/lamps.js';
 import { loadManifest } from './data/manifest.js';
 import { loadTerrain } from './data/terrain.js';
@@ -216,6 +217,12 @@ async function start() {
     plain: DEFAULT_MODE,
     trees: () => forest,
     loadLamps: () => overlays.load('lights').then(lampsOf),
+    loadLampLight: async () => {
+      const response = await fetch(DATA + manifest.lamps.file);
+      if (!response.ok) throw new Error(`Could not load the street lamps' light (${response.status})`);
+      return parseLampLight(await response.arrayBuffer());
+    },
+    widest: limits.textureSize,
   });
 
   // One answer to what is under the pointer, and one thing a click does.

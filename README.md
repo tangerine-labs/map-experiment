@@ -46,7 +46,7 @@ view it always did; that buildings, trees, dots and areas are hovered and clicke
 building inside an area is shown before the area; that the keys, the double click, a drag and
 fingers on a touch screen move the view, and that a drag selects nothing; that every overlay switches on and off and the
 areas' names show; that buildings are recoloured; that night falls and lifts again with the street
-lamps lit; that nothing is drawn while nothing changes, by day or by night, with everything
+lamps lit, drawn near the camera and lighting the walls; that nothing is drawn while nothing changes, by day or by night, with everything
 switched on; that the browser's console stays free of errors; and that no request
 leaves the server.
 
@@ -63,7 +63,8 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
 - The municipality's street lamps light the ground, the walls and the car, all 28,400 of them,
   and a building stops their light. There are no shadow maps for it: `scripts/build_lamp_light.py`
   measures, for every lamp, how far it is to the first building in each of 128 directions
-  (`public/data/lamps/lamps.bin`, 4 MB), and the materials work the light out from that. It is a
+  (`public/data/lamps/lamps.bin`, 4 MB), and the materials work the light out from that
+  (`src/scene/lamplight.js`, which the map's night uses too). It is a
   shadow in plan: only buildings cast one, whatever the heights, and light gets 3 m into a
   footprint, since a wall as drawn can stand that far behind it. Key L swaps this for three's
   own lights on the 160 nearest lamps, which shine through buildings, to compare.
@@ -114,8 +115,8 @@ The URL hash is `#zoom/latitude/longitude/bearing/pitch`, with the zoom levels o
 | `src/state.js` | The one store that the scene and the interface share |
 | `src/geo/` | Projection, tile grid, zoom, framing and URL hash, what the keys and a twist of two fingers do to the view, points on the screen, the shape of a tree, the light of day and of night, the box the shadows cover and a street lamp's pool of light: pure functions, with tests |
 | `src/modes.js`, `src/materials.js` | Colour modes and building materials: data and pure functions, with tests |
-| `src/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles, the table of trees, the overlays and the street lamps; height lookup; the tile store they share. Pure, with tests |
-| `src/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, overlays, night and its street lamps, picking |
+| `src/data/` | Loading the manifest, the terrain's height tiles with their pictures, the building tiles, the table of trees, the overlays, the street lamps and what stops their light; height lookup; the tile store they share. Pure, with tests |
+| `src/scene/` | Renderer, camera, sky and light, terrain, buildings, trees, overlays, night, its street lamps and their light on the walls, picking |
 | `src/ui/` | The panel's colour menu, legend, night switch and overlay switches, the details of what was clicked, the areas' names, compass, zoom buttons, scale, URL hash and credits |
 
 The layering rule: `ui/` never imports three, and `scene/` touches no page element but its canvas.
@@ -193,8 +194,28 @@ ground under its mast, one instanced square that adds to what is under it, lying
 fits the terrain there. The register describes the mast and not the lamp. So the mast's height,
 which is written into the description of three masts in four (5 m is used for the rest), sets how
 wide the pool is, three mast heights in radius, and how the light falls off is that of a bare
-lamp at that height; the colour and the brightness are one choice for all lamps. No lamp lights a
-wall or a tree, and nothing is lit that is not a lamp in the register: no windows, no traffic.
+lamp at that height; the colour and the brightness are one choice for all lamps. Nothing is lit
+that is not a lamp in the register: no windows, no traffic.
+
+The lamps light the buildings too, as in the street-level spike and with its code
+(`src/scene/lamplight.js`): every lamp of the city at once, worked out in the buildings' material,
+and a building stops the light. It needs a second file, `public/data/lamps/lamps.bin` (4 MB), which
+has for every lamp how far it is to the first building in each of 128 directions
+(`scripts/build_lamp_light.py`); it is fetched the first time night falls, and the buildings are
+drawn without the light until it is there. It is a shadow in plan: only buildings cast one, whatever
+the heights, and the pools on the ground are not stopped by anything. A wall is lit by the 16
+nearest lamps within 45 m. A smooth wall, glass or metal, also shows a glint of each lamp up to
+400 m from the camera, fading to none at 900 m; further off a wall is only made brighter, and from
+1.4 to 2.2 km that fades out too: there a lamp's light on a wall is smaller than a pixel, and
+nothing is worked out for it. On an Apple graphics card at 2880 by 1800 pixels the light
+on the walls takes 0.7 ms of a frame at street level, 2 to 4 ms over the inner city, and nothing
+measurable from further out (`night.stats().walls` has what it holds: 14 MB of textures).
+
+Near the camera the lamps themselves are drawn: a mast of the register's height and a ball of
+light at its top, plain shapes, since the register says nothing of what a lamp looks like. A head
+smaller than a pixel is drawn a pixel large and dimmer, and from further away not at all; a mast
+is left out when it is thinner than half a pixel. No lamp lights a tree, and no mast is drawn by
+day: the lamps are not fetched until night falls.
 There are no lamps outside Copenhagen Municipality, so Frederiksberg is dark. 92% of the lamps
 stand within 5 m of a road, path or square of the ground's picture, and 99% within 10 m.
 
