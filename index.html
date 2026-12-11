@@ -7,27 +7,29 @@
     <title>Copenhagen 3D · lidar building heights</title>
   </head>
   <body>
-    <div id="map"></div>
-
-    <aside class="panel">
-      <h1>Copenhagen in 3D</h1>
+    <canvas id="scene" tabindex="0" aria-label="Map of Copenhagen in 3D. The arrow keys move the view, plus and minus zoom, and shift with the arrow keys turns and tilts it."></canvas>
+    <div id="labels"></div>
+    <p id="message" hidden></p>
+    <details class="panel" id="panel" open>
+      <summary><h1>Copenhagen in 3D</h1></summary>
       <p>Building heights measured from the national lidar survey, with register data and Copenhagen Municipality's open map layers. Click anything for its details.</p>
       <label class="field">
         Colour buildings by
-        <select id="mode">
-          <option value="plain">Nothing</option>
-          <option value="height">Height</option>
-          <option value="year">Year built</option>
-          <option value="heritage">Preservation value</option>
-          <option value="noise">Road noise</option>
-          <option value="green">Green roofs</option>
-          <option value="roof">Roof treatment</option>
-        </select>
+        <select id="mode"></select>
       </label>
       <div class="legend" id="legend" hidden></div>
+      <div id="night"></div>
       <div id="overlays"></div>
-    </aside>
+    </details>
+    <aside id="details" hidden></aside>
+    <button id="compass" type="button"></button>
+    <div id="zoom"></div>
+    <div id="scale"></div>
+    <details id="attribution" open>
+      <summary>Data</summary>
+      <span id="credits"></span>
+    </details>
 
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/app.js"></script>
   </body>
 </html>

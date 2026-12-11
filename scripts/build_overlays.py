@@ -1,15 +1,17 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "mapbox-vector-tile>=2.1", "numpy", "pandas", "pyarrow"]
+# dependencies = ["geopandas>=1.0", "shapely>=2.0", "pyproj>=3.6", "numpy", "pandas", "pyarrow"]
 # ///
 """Build the map overlays from Copenhagen Municipality's layers.
 
 Input:
-  data/raw/kk/*.geojson  (scripts/fetch_kk.py)
+  data/raw/kk/*.geojson       (scripts/fetch_kk.py)
 
 Output:
-  public/tiles/citytrees/14/{x}/{y}.pbf    layer "citytrees": trees the municipality looks after
-  public/overlays/{name}.geojson           the small layers: boundaries, plans and city inventory
+  public/overlays/{name}.geojson  boundaries, plans and city inventory
+
+The municipal trees are not an overlay: scripts/build_trees.py writes them, to be
+drawn as trees.
 
 Property names are translated to short English ones; the values stay as the
 municipality wrote them, in Danish.
@@ -25,12 +27,9 @@ import pandas as pd
 import shapely
 
 from common import RAW, ROOT
-from tiles import write_tiles
 
 OVERLAYS = ROOT / "public" / "overlays"
 
-CITY_TREE_ZOOM = 14
-TREE_KINDS = {"gadetræ": "street", "parktræ": "park", "privat træ": "private"}
 SIMPLIFY = 1.0  # metres, for the outlines written as GeoJSON
 
 
@@ -45,7 +44,7 @@ def load(layer: str, columns: list[str] | None = None) -> gpd.GeoDataFrame:
 
 
 def clean(value):
-    """A value ready for a tile or GeoJSON property, or None to leave it out."""
+    """A value ready for a GeoJSON property, or None to leave it out."""
     if value is None or (isinstance(value, float) and np.isnan(value)) or value is pd.NaT:
         return None
     if isinstance(value, str):
@@ -68,18 +67,6 @@ def records(frame: pd.DataFrame, columns: dict) -> list[dict]:
             if (value := clean(value)) is not None:
                 props[name] = value
     return out
-
-
-# --- Tiled layers ---------------------------------------------------------------
-
-
-def build_city_trees() -> None:
-    trees = load("trae_basis", ["kategori", "dansk_navn", "traeart", "planteaar", "stednavn"])
-    trees["kind"] = trees["kategori"].map(TREE_KINDS).fillna("other")
-    trees["planted"] = pd.to_numeric(trees["planteaar"], errors="coerce").astype("Int64").astype(object).where(lambda s: s.notna(), None)
-    props = records(trees, {"kind": "kind", "name": "dansk_navn", "species": "traeart", "planted": "planted", "place": "stednavn"})
-    print(f"{len(trees)} municipal trees, {sum('name' in p for p in props)} with a species")
-    write_tiles("citytrees", trees.to_crs(3857).geometry.values, props, {CITY_TREE_ZOOM: 0})
 
 
 # --- GeoJSON layers -------------------------------------------------------------
@@ -150,7 +137,6 @@ def write_geojson(name: str, spec, points: bool) -> None:
 
 
 def main() -> None:
-    build_city_trees()
     OVERLAYS.mkdir(parents=True, exist_ok=True)
     for name, spec in AREAS.items():
         write_geojson(name, spec, points=False)

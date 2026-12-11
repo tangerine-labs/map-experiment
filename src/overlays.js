@@ -1,198 +1,232 @@
-// The overlays from Copenhagen Municipality's open map layers: what each one is,
-// how it is drawn, the switches in the panel and what a click on it shows.
-// The data is built by scripts/build_overlays.py.
+// Wiring for the overlays and their names: loads an overlay when it is switched
+// on, stands it on the ground, hands it to the scene and to the interface, and
+// answers which of its dots and areas lie under a point of the screen.
+import { NIGHT_NAME, OVERLAYS, areasAt, createOverlayLoader, drawnAt, nearestPoint, nightColour, overlaySources, pointRadius, pointRim, settle } from './data/overlays.js';
+import { hiddenBehind, toScreen } from './geo/screen.js';
+import { distanceToZoom, metresPerPixel } from './geo/view.js';
+import { createOverlayScene, liftAt } from './scene/overlays.js';
+import { connectLabels } from './ui/labels.js';
 
-import { element, legendNodes, link, table } from './dom.js';
+const CLICK_SLACK = 4; // pixels around a dot that still count as a click on it
+const DEPTH_SLACK = 2; // metres a dot may be behind what the pointer is on and still be clicked
 
-const FONT = ['Noto Sans Regular']; // one of the basemap's fonts
+// A name is hidden when what is seen at its spot stands in front of the spot by
+// more than this on the map: 50 m, or from far away the length of 12 pixels
+// there. So a building on the spot or beside it hides nothing, and a hill or a
+// row of houses between the camera and the spot does.
+const NAME_SLACK = 50;
+const NAME_SLACK_PIXELS = 12;
+const NAME_DELAY = 150; // milliseconds from a frame to the look at which names are hidden
+const NAME_SCALE = 4; // the picture of depths that is looked at is this many times smaller than the view
 
-const TREE_KINDS = {
-  street: ['Street tree', '#2f7d4f'],
-  park: ['Park tree', '#7fb069'],
-  private: ['Private tree', '#c9a227'],
-  other: ['Not classified', '#8d99ae'],
-};
+/**
+ * `base` is the URL of the overlays folder, ending in a slash. `terrain` is
+ * from data/terrain.js, `projector` from scene/projector.js, `depths` from
+ * scene/picking.js, and `labels` is the page element that holds the names.
+ * Adds to the state:
+ *
+ *   overlays       ids of the overlays that are switched on
+ *   overlayErrors  { id: message } for those that could not be loaded
+ *   labels         the names to show (see ui/labels.js)
+ *
+ * Returns:
+ *   terrainChanged(kx, ky)   call when a terrain square's heights change
+ *   pick(x, y, solid)        the dot and the areas under a pixel
+ *   sources()                the credits for the overlays that are on
+ *   get(id)                  an overlay's numbers, while it is on
+ *   load(id)                 a promise of an overlay's numbers, on or off: read once, whoever asks
+ *   mark(position)           ring a spot on the ground, or none with null
+ *   stats()                  what is drawn and what it cost, for measuring
+ */
+export function connectOverlays({ state, scene, projector, frame, terrain, base, beforeDraw, invalidate, depths, labels: labelsElement }) {
+  state.set({ overlays: [], overlayErrors: {}, labels: [] });
 
-// kind: 'area' and 'point' are GeoJSON files; 'citytrees' is vector tiles. `title` and `fields` ([property, label, format]) fill the popup.
-const GROUPS = [
-  {
-    title: 'Boundaries and planning',
-    open: true,
-    items: [
-      { id: 'districts', kind: 'area', label: 'Districts', colour: '#1d3557', labels: true },
-      { id: 'neighbourhoods', kind: 'area', label: 'Neighbourhoods', colour: '#457b9d', labels: true },
-      { id: 'committees', kind: 'area', label: 'Local committee areas', colour: '#6a4c93', labels: true },
-      {
-        id: 'voting', kind: 'area', label: 'Voting areas', colour: '#bc6c25', labels: true,
-        fields: [['place', 'Polling place']],
-      },
-      {
-        id: 'localplans', kind: 'area', label: 'Local plans', colour: '#d1495b', fill: 0.12,
-        fields: [['no', 'Plan number'], ['status', 'Status'], ['use', 'Use'], ['adopted', 'Adopted']],
-        linkText: 'Open the plan document',
-      },
-    ],
-  },
-  {
-    title: 'City inventory',
-    items: [
-      {
-        id: 'citytrees', kind: 'citytrees', label: 'Municipal trees', minzoom: 14,
-        legend: { categories: Object.values(TREE_KINDS) },
-        title: (p) => p.name ?? 'Tree, species not recorded',
-        fields: [['species', 'Species'], ['planted', 'Planted'], ['kind', 'Kind', (v) => TREE_KINDS[v][0]], ['place', 'Place']],
-      },
-      { id: 'bins', kind: 'point', label: 'Litter bins', colour: '#5c677d', minzoom: 13, title: (p) => p.type ?? 'Litter bin', fields: [['place', 'Place']] },
-      { id: 'bikeracks', kind: 'point', label: 'Bike racks', colour: '#0077b6', minzoom: 13, title: () => 'Bike rack', fields: [['spaces', 'Spaces'], ['street', 'Street'], ['owner', 'Owner']] },
-      { id: 'lights', kind: 'point', label: 'Street lights', colour: '#f4b400', minzoom: 14, title: () => 'Street light', fields: [['type', 'Mast'], ['installed', 'Installed']] },
-      { id: 'chargers', kind: 'point', label: 'EV chargers', colour: '#2a9d8f', title: (p) => `${p.operator ?? 'EV'} charger`, fields: [['power', 'Type'], ['outlets', 'Outlets'], ['street', 'Street'], ['no', 'Number']] },
-      { id: 'signals', kind: 'point', label: 'Traffic signals', colour: '#d62828', fields: [['type', 'Junction type']] },
-      { id: 'toilets', kind: 'point', label: 'Public toilets', colour: '#7b2cbf', fields: [['addr', 'Address'], ['type', 'Type'], ['hours', 'Hours'], ['season', 'Season']] },
-      { id: 'playgrounds', kind: 'point', label: 'Playgrounds', colour: '#f77f00', fields: [['addr', 'Address'], ['type', 'Type'], ['about', 'About']], linkText: 'On the municipality\'s site' },
-      { id: 'dogs', kind: 'point', label: 'Dog areas', colour: '#a47148', fields: [['type', 'Type']] },
-      { id: 'waterpoints', kind: 'point', label: 'Fountains and drinking water', colour: '#00b4d8', fields: [['type', 'Type', (v) => (v === 'Drikkepost' ? 'Drinking fountain' : 'Fountain')], ['place', 'Place']] },
-      { id: 'monuments', kind: 'point', label: 'Monuments', colour: '#3d405b' },
-      { id: 'recycling', kind: 'point', label: 'Recycling centres', colour: '#588157', fields: [['type', 'Type'], ['addr', 'Address']] },
-    ],
-  },
-];
+  const { tiling } = terrain;
+  const ground = (x, z) => terrain.heightAt(...frame.toUtm(x, z));
+  const loader = createOverlayLoader({ base, frame });
+  const drawing = createOverlayScene({ scene });
 
-const pointRadius = ['interpolate', ['linear'], ['zoom'], 11, 2, 15, 4, 18, 7];
-const pointPaint = (colour) => ({
-  'circle-color': colour,
-  'circle-radius': pointRadius,
-  'circle-stroke-color': '#ffffff',
-  'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1.5],
-});
+  const shown = new Map(); // id -> the loaded overlay, for those that are on
+  const order = []; // ids in the order they were first switched on
+  const zoomOf = ({ camera: view, viewport }) => distanceToZoom(view.distance, view.lat, viewport.height);
 
-export function createOverlays(map, { tiles, files, panel, below }) {
-  const items = GROUPS.flatMap((group) => group.items);
-  const byLayer = new Map(); // id of a clickable layer -> its item
-  const clickable = { point: [], area: [] };
-  const added = new Map(); // item id -> ids of its layers, once it has been switched on
+  function listLabels() {
+    const labels = OVERLAYS.filter((item) => shown.has(item.id)).flatMap((item) =>
+      shown.get(item.id).labels?.map((label) => ({ key: `${item.id}/${label.feature}`, text: label.text, colour: item.colour, nightColour: nightColour(item.colour, NIGHT_NAME), position: label.position })) ?? [],
+    );
+    state.set({ labels });
+  }
 
-  const tileSource = (id, zooms) => ({
-    type: 'vector',
-    tiles: [`${tiles}/${id}/{z}/{x}/{y}.pbf`],
-    minzoom: zooms[0],
-    maxzoom: zooms[1],
+  async function switchOn(id) {
+    try {
+      const overlay = await loader.load(id);
+      if (!state.get().overlays.includes(id) || shown.has(id)) return;
+      // The ground may have changed since the overlay was last on.
+      if (settle(overlay, ground)) drawing.moved(id);
+      shown.set(id, overlay);
+      drawing.show(overlay);
+      listLabels();
+      invalidate();
+    } catch (error) {
+      console.error(error);
+      if (state.get().overlays.includes(id)) state.set({ overlayErrors: { ...state.get().overlayErrors, [id]: error.message } });
+    }
+  }
+
+  function switchOff(id) {
+    if (shown.delete(id)) {
+      drawing.hide(id);
+      listLabels();
+      invalidate();
+    }
+    const { overlayErrors, selection } = state.get();
+    if (id in overlayErrors) {
+      const { [id]: gone, ...rest } = overlayErrors;
+      state.set({ overlayErrors: rest });
+    }
+    // What is shown of an overlay goes with it.
+    if (selection?.overlays.includes(id)) state.set({ selection: null });
+  }
+
+  let asked = [];
+  let seen = { camera: null, viewport: null, night: false };
+  const follow = (next) => {
+    if (Boolean(next.night) !== Boolean(seen.night)) {
+      drawing.setNight(Boolean(next.night));
+      invalidate();
+    }
+    if (next.camera !== seen.camera || next.viewport !== seen.viewport) {
+      drawing.setView({ zoom: zoomOf(next), distance: next.camera.distance, height: next.viewport.height });
+    }
+    seen = next;
+    if (next.overlays === asked) return;
+    const before = asked;
+    asked = next.overlays;
+    for (const id of before) if (!asked.includes(id)) switchOff(id);
+    for (const id of asked) {
+      if (!order.includes(id)) order.push(id);
+      if (!before.includes(id)) switchOn(id);
+    }
+  };
+  follow(state.get());
+  state.subscribe(follow);
+
+  // --- The ground changes under them as terrain tiles come and go --------------
+
+  const changed = new Map(); // square -> its box in the viewer's frame, since the last frame
+  function resettle() {
+    let names = false;
+    for (const box of changed.values()) {
+      for (const [id, overlay] of shown) {
+        if (!settle(overlay, ground, box)) continue;
+        drawing.moved(id);
+        names ||= Boolean(overlay.labels?.length);
+      }
+    }
+    changed.clear();
+    if (names) listLabels();
+  }
+
+  // --- Names, and which of them something stands in front of -------------------
+
+  const labels = connectLabels(labelsElement, state);
+  const at = [0, 0, 0];
+  let timer = 0;
+  let looks = 0;
+
+  function lookForHidden() {
+    timer = 0;
+    const current = state.get();
+    if (!current.labels.length) return;
+    const started = performance.now();
+    const view = projector.view();
+    const eye = projector.eye();
+    const depthAt = depths(NAME_SCALE);
+    const hidden = new Set();
+    for (const { key, position } of current.labels) {
+      if (!toScreen(view.matrix, view.width, view.height, ...position, at)) continue;
+      const slack = Math.max(NAME_SLACK, NAME_SLACK_PIXELS * metresPerPixel(at[2], view.height));
+      if (hiddenBehind(eye, position, at[2], depthAt(at[0], at[1]), slack)) hidden.add(key);
+    }
+    // Showing and hiding names changes the page, not the picture: no frame is drawn for it.
+    if (labels.hide(hidden)) labels.update(view);
+    looks++;
+    labels.cost.look = performance.now() - started;
+  }
+
+  beforeDraw(() => {
+    if (changed.size) resettle();
+    labels.update(projector.view());
+    // The names are placed with every frame; which are hidden is looked at a
+    // moment after it, and so once more when the view has come to rest.
+    if (state.get().labels.length) timer ||= setTimeout(lookForHidden, NAME_DELAY);
   });
 
-  // Add an item's source and layers. `click` says how its main layer takes part in
-  // clicks: as a 'point' or an 'area'.
-  async function add(item) {
-    const layers = [];
-    const layer = (spec, click, under) => {
-      map.addLayer(spec, under ? below : undefined);
-      layers.push(spec.id);
-      if (click) {
-        clickable[click].push(spec.id);
-        byLayer.set(spec.id, item);
+  return {
+    terrainChanged(kx, ky) {
+      const [west, south, east, north] = tiling.bounds(kx, ky);
+      const [x0, z1] = frame.toLocal(west, south);
+      const [x1, z0] = frame.toLocal(east, north);
+      changed.set(tiling.key(kx, ky), [x0, z0, x1, z1]);
+      if (shown.size) invalidate();
+    },
+
+    /**
+     * The overlays' features under the pixel x, y:
+     *   point  the nearest dot there, { id, index, properties, position, depth }, or null
+     *   areas  the areas that hold `place`, [{ id, index, properties }]: the one
+     *          switched on last comes first
+     * `depth` is how many metres in front of the camera the solid thing under
+     * the pixel is, the ground included, and `place` where that is, [x, y, z]
+     * or null (see scene/picking.js). A dot behind it is passed over.
+     */
+    pick(x, y, { depth = Infinity, place = null } = {}) {
+      const current = state.get();
+      const zoom = zoomOf(current);
+      const { distance } = current.camera;
+      const view = projector.view();
+      const lift = liftAt('point', { zoom, distance, height: current.viewport.height });
+
+      // A dot's radius on the screen falls with its depth, as it is drawn. It
+      // stands its own radius above the ground, so the ground it stands on is
+      // behind it by about as much.
+      const radius = pointRadius(zoom) + pointRim(zoom);
+      const reach = (far) => (radius * distance) / far + CLICK_SLACK;
+      const maxDepth = depth + lift + DEPTH_SLACK;
+      let point = null;
+      const areas = [];
+      for (const [id, overlay] of shown) {
+        if (overlay.kind === 'point') {
+          if (!drawnAt(overlay.item, zoom)) continue;
+          const nearest = nearestPoint(overlay, view, x, y, reach, { lift, maxDepth });
+          if (!nearest || point?.pixels <= nearest.pixels) continue;
+          const from = nearest.index * 3;
+          const position = [overlay.positions[from], overlay.positions[from + 1], overlay.positions[from + 2]];
+          point = { id, properties: overlay.properties[nearest.index], position, ...nearest };
+        } else if (place) {
+          for (const index of areasAt(overlay, place[0], place[2])) areas.push({ id, index, properties: overlay.features[index].properties });
+        }
       }
-    };
-    const minzoom = item.minzoom ?? 0;
+      areas.sort((a, b) => order.indexOf(b.id) - order.indexOf(a.id));
+      return { point, areas };
+    },
 
-    if (item.kind === 'citytrees') {
-      map.addSource(item.id, tileSource(item.id, [14, 14]));
-      const colour = ['match', ['get', 'kind'], ...Object.entries(TREE_KINDS).flatMap(([kind, [, c]]) => [kind, c]), '#8d99ae'];
-      layer({ id: item.id, type: 'circle', source: item.id, 'source-layer': item.id, minzoom, paint: pointPaint(colour) }, 'point');
-    } else if (item.kind === 'point') {
-      map.addSource(item.id, { type: 'geojson', data: `${files}/${item.id}.geojson` });
-      layer({ id: item.id, type: 'circle', source: item.id, minzoom, paint: pointPaint(item.colour) }, 'point');
-    } else {
-      const data = await fetch(`${files}/${item.id}.geojson`).then((r) => r.json());
-      map.addSource(item.id, { type: 'geojson', data });
-      layer({
-        id: `${item.id}-fill`, type: 'fill', source: item.id,
-        paint: { 'fill-color': item.colour, 'fill-opacity': item.fill ?? 0.06 },
-      }, 'area', true);
-      layer({
-        id: `${item.id}-line`, type: 'line', source: item.id,
-        paint: { 'line-color': item.colour, 'line-width': 1.8 },
-      });
-      if (item.labels) {
-        // One name per area, at the spot the build script picked for it.
-        map.addSource(`${item.id}-names`, {
-          type: 'geojson',
-          data: {
-            type: 'FeatureCollection',
-            features: data.features.map((f) => ({
-              type: 'Feature',
-              properties: { name: f.properties.name },
-              geometry: { type: 'Point', coordinates: f.properties.at },
-            })),
-          },
-        });
-        layer({
-          id: `${item.id}-names`, type: 'symbol', source: `${item.id}-names`,
-          layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 12, 'text-max-width': 8 },
-          paint: { 'text-color': item.colour, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
-        });
-      }
-    }
-    return layers;
-  }
+    sources: () => overlaySources(state.get().overlays),
 
-  async function toggle(item, on) {
-    if (!added.has(item.id)) added.set(item.id, add(item));
-    for (const id of await added.get(item.id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-  }
+    /**
+     * A promise of the overlay with this id, whether it is on or not. The file
+     * is fetched and read once, for this and for switching it on.
+     */
+    load: (id) => loader.load(id),
 
-  // The panel: a collapsible group of switches per theme.
-  const rows = [];
-  for (const group of GROUPS) {
-    const details = element('details', 'group');
-    details.open = Boolean(group.open);
-    details.append(element('summary', '', group.title));
-    for (const item of group.items) {
-      const row = element('div', 'overlay');
-      const label = element('label');
-      const input = element('input');
-      input.type = 'checkbox';
-      label.append(input, item.label);
-      if (item.colour) {
-        const dot = element('span', item.kind === 'area' ? 'dot outline' : 'dot');
-        dot.style.color = item.colour;
-        label.append(dot);
-      }
-      const hint = element('span', 'hint', 'zoom in to see');
-      const legend = element('div', 'legend');
-      legend.hidden = true;
-      if (item.legend) legend.append(...legendNodes(item.legend));
-      input.addEventListener('change', () => {
-        legend.hidden = !input.checked || !item.legend;
-        toggle(item, input.checked);
-        updateHints();
-      });
-      row.append(label, hint, legend);
-      details.append(row);
-      rows.push({ item, input, hint });
-    }
-    panel.append(details);
-  }
+    /** The loaded overlay with this id (see data/overlays.js), if it is on. */
+    get: (id) => shown.get(id),
 
-  function updateHints() {
-    for (const { item, input, hint } of rows) hint.hidden = !(input.checked && map.getZoom() < (item.minzoom ?? 0));
-  }
-  map.on('zoom', updateHints);
-  updateHints();
+    mark(position) {
+      drawing.mark(position);
+      invalidate();
+    },
 
-  // What a click on one of an overlay's features shows. `secondary` is for a
-  // section below the popup's main subject.
-  function overlayContent(feature, secondary = false) {
-    const item = byLayer.get(feature.layer.id);
-    const p = feature.properties;
-    const nodes = [
-      element('p', secondary ? 'kicker section' : 'kicker', item.label),
-      element(secondary ? 'h3' : 'h2', '', item.title ? item.title(p) : (p.name ?? item.label)),
-    ];
-    const rows = (item.fields ?? [])
-      .filter(([key]) => p[key] !== undefined)
-      .map(([key, label, format]) => [label, format ? format(p[key]) : p[key]]);
-    if (rows.length) nodes.push(table(rows));
-    if (p.link && item.linkText) nodes.push(link(p.link, item.linkText));
-    return nodes;
-  }
-
-  return { clickableLayers: (kind) => clickable[kind], overlayContent };
+    stats: () => ({ ...drawing.count(), load: loader.timings, labels: labels.cost, looks }),
+  };
 }
