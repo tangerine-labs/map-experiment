@@ -6,7 +6,7 @@
 //   arrows / WASD   drive          space  brake
 //   P               autopilot along the longest road
 //   C               camera: chase, bonnet, high
-//   1 2 3 4 5       reflections, occlusion, bloom, wet ground, smooth edges on and off
+//   1 2 3 4 5 6     reflections, occlusion, bloom, wet ground, smooth edges, mirrored surroundings on and off
 //
 //   L               lamps: their light worked out with buildings in the way, or three's lights
 //
@@ -19,17 +19,23 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CubeCamera,
+  CubeRenderTarget,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
   FogExp2,
   Group,
+  HalfFloatType,
+  IcosahedronGeometry,
+  LinearMipmapLinearFilter,
   InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
+  Node,
   PerspectiveCamera,
   PMREMGenerator,
   PointLight,
@@ -42,7 +48,7 @@ import {
   Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import { attribute, float, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, velocity, vec3, vec4 } from 'three/tsl';
+import { attribute, cubeTexture, float, metalness, mix, mrt, mx_noise_float, normalView, output, packNormalToRGB, pass, positionLocal, positionWorld, roughness, sample, smoothstep, uniform, unpackRGBToNormal, vec2, velocity, vec3, vec4 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
@@ -51,6 +57,7 @@ import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { createBuildingTiling } from '../data/buildings.js';
 import { loadManifest } from '../data/manifest.js';
+import { loadTrees } from '../data/trees.js';
 import { createFrame } from '../geo/projection.js';
 import { SURFACES, surfaceIndex } from '../materials.js';
 import { PROPERTIES, buildingColour } from '../modes.js';
@@ -85,6 +92,8 @@ const LAMP_REACH = 45; // metres a lamp lights
 const LAMPS_LIT = Number(query.get('lit')) || (query.get('lights') === 'plain' ? 24 : 160);
 const BUILDING_REACH = 1100; // metres from the start that buildings are loaded within
 const FOG = '#0b0e15';
+const PROBE_SIZE = 128; // pixels along a side of each of the six pictures of the surroundings
+const PROBE_EVERY = 20; // frames between drawing them anew
 // Where the drive starts, as longitude and latitude: ?at=12.59,55.68. Nyhavn unless said.
 const START = (query.get('at') ?? '12.5905,55.6800').split(',').map(Number);
 
@@ -146,6 +155,7 @@ async function addBuildings(scene, manifest, frame, [x, z], lamplight) {
   const loader = new GLTFLoader();
   const colour = new Color();
   const keys = tiling.near(...frame.toUtm(x, z), BUILDING_REACH);
+  const meshes = [];
   await Promise.all(
     keys.map(async (key) => {
       const [list, glb] = await Promise.all([fetch(DATA + tiling.listUrl(key)).then((r) => r.json()), fetch(DATA + tiling.meshUrl(key)).then((r) => r.arrayBuffer())]);
@@ -179,9 +189,90 @@ async function addBuildings(scene, manifest, frame, [x, z], lamplight) {
       holder.rotation.x = -Math.PI / 2;
       holder.add(mesh);
       scene.add(holder);
+      meshes.push(mesh);
     }),
   );
-  return keys.length;
+  return meshes;
+}
+
+// Where buildings stand, as a grid of metre squares over `box` ({ x, z, size }):
+// every square that a triangle of a building is over. A car cannot be there.
+function createSolid(meshes, box) {
+  const n = Math.ceil(box.size);
+  const taken = new Uint8Array(n * n);
+  const p = [new Vector3(), new Vector3(), new Vector3()];
+  for (const mesh of meshes) {
+    mesh.updateWorldMatrix(true, false);
+    const position = mesh.geometry.attributes.position;
+    const index = mesh.geometry.index;
+    const corners = index ? index.count : position.count;
+    for (let t = 0; t < corners; t += 3) {
+      for (let k = 0; k < 3; k++) p[k].fromBufferAttribute(position, index ? index.getX(t + k) : t + k).applyMatrix4(mesh.matrixWorld);
+      const [ax, az, bx, bz, cx, cz] = [p[0].x - box.x, p[0].z - box.z, p[1].x - box.x, p[1].z - box.z, p[2].x - box.x, p[2].z - box.z];
+      const area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+      if (Math.abs(area) < 1e-6) continue; // a wall, seen from above: its roof covers the same squares
+      for (let iz = Math.max(0, Math.floor(Math.min(az, bz, cz))); iz <= Math.min(n - 1, Math.floor(Math.max(az, bz, cz))); iz++) {
+        for (let ix = Math.max(0, Math.floor(Math.min(ax, bx, cx))); ix <= Math.min(n - 1, Math.floor(Math.max(ax, bx, cx))); ix++) {
+          const x = ix + 0.5;
+          const z = iz + 0.5;
+          const u = ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / area;
+          const v = ((cx - bx) * (z - bz) - (cz - bz) * (x - bx)) / area;
+          const w = 1 - u - v;
+          if (u >= -0.02 && v >= -0.02 && w >= -0.02) taken[iz * n + ix] = 1;
+        }
+      }
+    }
+  }
+  return (x, z) => {
+    const ix = Math.floor(x - box.x);
+    const iz = Math.floor(z - box.z);
+    return ix >= 0 && iz >= 0 && ix < n && iz < n && taken[iz * n + ix] === 1;
+  };
+}
+
+// The municipality's trees inside `box`, each a trunk and a crown of its
+// measured height and width. The shapes are plain: this is not the viewer's
+// drawing of them (scene/trees.js), which knows their kinds.
+function addTrees(scene, table, frame, box, lamplight) {
+  const { columns: c, scale: s, origin, count } = table;
+  const inside = [];
+  for (let i = 0; i < count; i++) {
+    const [x, z] = frame.toLocal(origin[0] + c.x[i] * s.x, origin[1] + c.y[i] * s.y);
+    if (x >= box.x && z >= box.z && x <= box.x + box.size && z <= box.z + box.size) inside.push([i, x, z]);
+  }
+  const bark = new MeshStandardNodeMaterial({ color: '#2b241d', roughness: 1 });
+  bark.emissiveNode = lamplight.light({ albedo: vec3(...new Color('#2b241d').toArray()), roughness: float(1), metalness: float(0) });
+  const leaf = new MeshStandardNodeMaterial({ color: '#1d2a18', roughness: 1, flatShading: true });
+  leaf.emissiveNode = lamplight.light({ albedo: vec3(...new Color('#1d2a18').toArray()), roughness: float(1), metalness: float(0) });
+  // In patches of 250 m, so that the patches out of view are not drawn.
+  const PATCH = 250;
+  const patches = new Map();
+  for (const tree of inside) {
+    const key = `${Math.floor(tree[1] / PATCH)},${Math.floor(tree[2] / PATCH)}`;
+    if (!patches.has(key)) patches.set(key, []);
+    patches.get(key).push(tree);
+  }
+  const trunkShape = new CylinderGeometry(0.7, 1, 1, 6).translate(0, 0.5, 0);
+  const crownShape = new IcosahedronGeometry(1, 1);
+  const matrix = new Matrix4();
+  for (const patch of patches.values()) {
+    const trunks = new InstancedMesh(trunkShape, bark, patch.length);
+    const crowns = new InstancedMesh(crownShape, leaf, patch.length);
+    patch.forEach(([i, x, z], k) => {
+      const ground = c.ground[i] * s.ground;
+      const height = c.h[i] * s.h;
+      const radius = Math.max(0.6, c.crown_r[i] * s.crown_r);
+      const trunk = Math.max(0.08, c.trunk_r[i] * s.trunk_r);
+      const bole = height * 0.35;
+      trunks.setMatrixAt(k, matrix.makeScale(trunk, bole + 0.3, trunk).setPosition(x, ground, z));
+      crowns.setMatrixAt(k, matrix.makeScale(radius, (height - bole) / 2, radius).setPosition(x, ground + bole + (height - bole) / 2, z));
+    });
+    trunks.computeBoundingSphere();
+    crowns.computeBoundingSphere();
+    crowns.castShadow = true;
+    scene.add(trunks, crowns);
+  }
+  return inside.length;
 }
 
 // The night sky: a dome that is dark overhead and carries the city's glow at the
@@ -371,7 +462,11 @@ async function start() {
   const named = world.roads.filter((road) => road.name === query.get('road') && road.points.length > 2).sort((a, b) => b.points.length - a.points.length)[0];
   const route = named ? { road: named } : longestRoad(world.roads, frame.lonLatToLocal(...START));
   const from = route.road.points[Math.floor(route.road.points.length / 2)];
-  const tiles = await addBuildings(scene, manifest, frame, [from[0], from[2]], lamplight);
+  const buildings = await addBuildings(scene, manifest, frame, [from[0], from[2]], lamplight);
+  const tiles = buildings.length;
+  const box = { x: boxX, z: boxZ, size: world.bounds.east - world.bounds.west };
+  const solid = createSolid(buildings, box);
+  const trees = addTrees(scene, await loadTrees({ trees: manifest.trees, base: DATA }), frame, box, lamplight);
 
   // Moonlight: weak, with a direction, and it casts shadows around the car.
   const moon = new DirectionalLight('#8fa6d6', 0.3);
@@ -384,6 +479,48 @@ async function start() {
   const moonFrom = new Vector3(-0.45, 0.6, 0.35).normalize().multiplyScalar(400);
 
   const car = createCar(scene);
+
+  // What smooth surfaces mirror where the screen has nothing to show them: the
+  // street around the car, drawn anew into six small pictures every so often.
+  // A rougher surface reads a smaller, blurrier copy of them (their mipmaps).
+  // three's own way of blurring an environment takes most of a second each
+  // time, which is why the pictures are not handed to it as `scene.environment`.
+  // There are two sets of pictures: one is drawn into while the other is the one mirrored, by turns,
+  // since the street being drawn into them mirrors its surroundings too.
+  const sets = [0, 1].map(() => new CubeRenderTarget(PROBE_SIZE, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter }));
+  const probes = sets.map((set) => new CubeCamera(0.5, 800, set));
+  const readers = []; // the nodes that read the pictures, to be pointed at the newer set
+  let newest = 0;
+  class Surroundings extends Node {
+    constructor() {
+      super('vec4');
+    }
+    setup(builder) {
+      const { getUV, getTextureLevel } = builder.context;
+      const reader = cubeTexture(sets[newest].texture, getUV()).level(getTextureLevel().mul(Math.log2(PROBE_SIZE) - 1));
+      readers.push(reader);
+      return reader;
+    }
+  }
+  const surroundings = new Surroundings();
+  let probed = -Infinity;
+  function mirror(frameNumber) {
+    const wanted = on.probe ? surroundings : null;
+    if (scene.environmentNode !== wanted) {
+      scene.environmentNode = wanted;
+      scene.traverse((object) => object.material && (object.material.needsUpdate = true));
+    }
+    if (!on.probe || frameNumber - probed < PROBE_EVERY) return;
+    probed = frameNumber;
+    const next = 1 - newest;
+    probes[next].position.set(car.position.x, car.position.y + 1.6, car.position.z);
+    car.visible = false;
+    probes[next].update(renderer, scene);
+    car.visible = true;
+    newest = next;
+    for (const reader of readers) reader.value = sets[newest].texture;
+  }
+
   car.position.y = from[1]; // on the road it starts on, which may be a bridge
   const camera = new PerspectiveCamera(58, 1, 0.3, 5000);
 
@@ -404,7 +541,7 @@ async function start() {
   reflections.quality.value = 0.6;
 
   const pipeline = new RenderPipeline(renderer);
-  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', baked: query.get('lamps') !== 'lights', wet: query.get('wet') !== '0', smooth: query.get('aa') !== '0' };
+  const on = { reflections: query.get('ssr') !== '0', occlusion: query.get('ao') !== '0', bloom: query.get('bloom') !== '0', baked: query.get('lamps') !== 'lights', probe: query.get('probe') !== '0', wet: query.get('wet') !== '0', smooth: query.get('aa') !== '0' };
   function compose() {
     let out = colour;
     if (on.occlusion) out = vec4(out.rgb.mul(occlusion.getTextureNode().r), out.a);
@@ -447,7 +584,7 @@ async function start() {
     keys.add(event.code);
     if (event.code === 'KeyP') auto = !auto;
     if (event.code === 'KeyC') view = views[(views.indexOf(view) + 1) % views.length];
-    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth', KeyL: 'baked' }[event.code];
+    const toggle = { Digit1: 'reflections', Digit2: 'occlusion', Digit3: 'bloom', Digit4: 'wet', Digit5: 'smooth', Digit6: 'probe', KeyL: 'baked' }[event.code];
     if (toggle) {
       on[toggle] = !on[toggle];
       compose();
@@ -514,8 +651,19 @@ async function start() {
     const limit = 0.55 / (1 + Math.abs(state.speed) * 0.06);
     state.steer += (steer * limit - state.steer) * Math.min(1, dt * 6);
     state.heading += (state.speed / 2.7) * Math.tan(state.steer) * dt;
-    state.x += Math.cos(state.heading) * state.speed * dt;
-    state.z += Math.sin(state.heading) * state.speed * dt;
+    const nx = state.x + Math.cos(state.heading) * state.speed * dt;
+    const nz = state.z + Math.sin(state.heading) * state.speed * dt;
+    // A building stops the car, when it is driven by hand: the autopilot keeps to the roads,
+    // and some of those pass through gateways.
+    const c = Math.cos(state.heading);
+    const d = Math.sin(state.heading);
+    const hit = !auto && [[2.15, 0.9], [2.15, -0.9], [-2.15, 0.9], [-2.15, -0.9], [2.15, 0], [-2.15, 0]].some(([along, across]) => solid(nx + c * along - d * across, nz + d * along + c * across));
+    if (hit) {
+      state.speed *= -0.25;
+    } else {
+      state.x = nx;
+      state.z = nz;
+    }
 
     const cos = Math.cos(state.heading);
     const sin = Math.sin(state.heading);
@@ -543,6 +691,7 @@ async function start() {
     moon.position.copy(moon.target.position).add(moonFrom);
   }
 
+  let ticks = 0;
   let last = performance.now();
   let frames = 0;
   let since = last;
@@ -551,8 +700,8 @@ async function start() {
     [
       `${fps.toFixed(0)} fps   ${renderer.info.render.drawCalls ?? renderer.info.render.calls} calls   ${((renderer.info.render.triangles ?? 0) / 1e6).toFixed(2)} M triangles`,
       `${(state.speed * 3.6).toFixed(0)} km/h on ${road.name ?? road.kind}${auto ? '   (autopilot, P)' : ''}`,
-      `${world.lamps.count} lamps: ${on.baked ? 'all lit, stopped by buildings' : `${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m, through buildings`} (L)   ${tiles} building tiles`,
-      `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   C camera: ${view}`,
+      `${world.lamps.count} lamps: ${on.baked ? 'all lit, stopped by buildings' : `${LAMPS_LIT} lit within ${lamps.reach().toFixed(0)} m, through buildings`} (L)   ${tiles} building tiles   ${trees} trees`,
+      `1 reflections ${on.reflections ? 'on' : 'off'}   2 occlusion ${on.occlusion ? 'on' : 'off'}   3 bloom ${on.bloom ? 'on' : 'off'}   4 wet ${on.wet ? 'on' : 'off'}   5 smooth edges ${on.smooth ? 'on' : 'off'}   6 mirror the surroundings ${on.probe ? 'on' : 'off'}   C camera: ${view}`,
     ].join('\n');
 
   renderer.setAnimationLoop(() => {
@@ -562,6 +711,7 @@ async function start() {
     drive(dt);
     follow(dt);
     lamps.step(state.x + Math.cos(state.heading) * 40, state.z + Math.sin(state.heading) * 40, !on.baked);
+    mirror(ticks++);
     pipeline.render();
     frames++;
     if (now - since > 500) {
@@ -570,7 +720,7 @@ async function start() {
       since = now;
       hud.textContent = describe();
     }
-    window.__street = { fps, state, ready: true };
+    window.__street = { fps, state, solid, ready: true };
   });
 }
 

@@ -69,6 +69,11 @@ square kilometres around Nyhavn by night, from a car. It needs a browser with We
   own lights on the 160 nearest lamps, which shine through buildings, to compare.
 - The frame goes through screen-space reflections, ambient occlusion and bloom. Keys 1 to 5
   switch reflections, occlusion, bloom, the wet ground and the smoothing of edges on and off.
+- Smooth surfaces mirror the street around the car where the screen has nothing to show them:
+  six small pictures of the surroundings, drawn anew every 20 frames (key 6). A rougher surface
+  reads a blurrier copy of them.
+- The municipality's trees stand along the streets, each a trunk and a crown of its measured
+  height and width, in plain shapes. A building stops the car when it is driven by hand.
 - The puddles, the car and the moonlight are rendering choices; nothing is drawn on a building.
 
 Arrows or WASD drive, space brakes, P hands the car to the autopilot, C changes the camera.
